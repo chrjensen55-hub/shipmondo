@@ -44,6 +44,8 @@ const quoteSchema = z.object({
   deliveryLocation: z.enum(['home', 'service_point', 'business']),
   parcels: z.array(parcel).min(1),
   locationRates: z.array(locationRateBracket).nullish().transform((value) => value ?? undefined),
+  // The location's choice for this carrier (app 1.12.0 and later): own agreement or Shipmondo's.
+  ownAgreement: z.boolean().nullish().transform((value) => value ?? undefined),
   sender: address,
   recipient: address,
   // Older app versions can still send this for PostNord's registered letter, which is no longer sold.

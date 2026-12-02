@@ -35,6 +35,17 @@ describe('price request', () => {
     expect(parseQuoteRequest({ ...quote(), contentsType: 'GOODS', items: [blankCustomsLine] }).ok).toBe(true)
   })
 
+  it("takes the location's agreement choice along, and has none when the app sent none", () => {
+    const chosen = parseQuoteRequest(quote({ ownAgreement: false }))
+    expect(chosen.ok && chosen.data.ownAgreement).toBe(false)
+    const own = parseQuoteRequest(quote({ ownAgreement: true }))
+    expect(own.ok && own.data.ownAgreement).toBe(true)
+    // App versions before 1.12.0 send nothing: the server then decides per parcel.
+    const none = parseQuoteRequest(quote())
+    expect(none.ok && none.data.ownAgreement).toBeUndefined()
+    expect(none.ok && 'ownAgreement' in none.data && none.data.ownAgreement !== undefined).toBe(false)
+  })
+
   it('ignores spaces typed before or after an e-mail address, name or postal code', () => {
     const result = parseQuoteRequest(quote({ sender: address({ email: ' anna@example.dk ', fullName: ' Anna Jensen ' }), originPostalCode: '1850 ' }))
     expect(result.ok).toBe(true)

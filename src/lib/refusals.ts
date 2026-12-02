@@ -21,6 +21,20 @@ export function refuseRegisteredLetter(route: string, request: Request): Respons
   return Response.json({ error: { code: 'REGISTERED_LETTER_DISCONTINUED', message: 'PostNord no longer offers the registered letter. Go back to the parcel step and choose Parcel.' } }, { status: 400 })
 }
 
+// The location chose "Own agreement" for a carrier, but its Shipmondo account has none for it.
+export function refuseNoOwnAgreement(route: string, request: Request, carrier: string): Response {
+  console.warn(`Refused ${route}: no own agreement`, JSON.stringify({ carrier, ...who(request) }))
+  return Response.json(
+    { error: { code: 'NO_OWN_AGREEMENT', message: `This location has no own agreement with ${carrier} in Shipmondo. Turn off "Own agreement" for ${carrier} in Admin → Settings → Location and try again.`, carrier } },
+    { status: 409 },
+  )
+}
+
+// A booking that was moved to Shipmondo's agreement because the account has no own agreement.
+export function noteAgreementSwitch(route: string, request: Request, carrier: string): void {
+  console.warn(`${route}: no own agreement, booked on Shipmondo's agreement instead`, JSON.stringify({ carrier, ...who(request) }))
+}
+
 // Something broke on the server itself. This is never the customer's typing.
 export function serverFault(route: string, request: Request, err: unknown): Response {
   console.error(`Failed ${route}: server fault`, JSON.stringify(who(request)), err)

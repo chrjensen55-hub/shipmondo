@@ -29,15 +29,16 @@ export const PRODUCTS_BY_DELIVERY: Record<string, Partial<Record<DeliveryLocatio
   dao: { service_point: ['DAO_STS'], home: ['DAO_STH'] },
 }
 
-// DAO_H and DAO_P (the "(pickup)" products the regular /products endpoint returns) are never
-// bookable on this account: Shipmondo's own_agreement_available:false for both, yet the booking
-// API rejects them without an agreement too — confirmed with Shipmondo support, this account's
-// DAO agreement (customer number 218779) is only registered against the "drop-off" products
-// DAO_STH/DAO_STS instead. Those two don't appear in /products at all (only in the slower,
-// async carrier setup file — see /api/setups/carriers), so they're hardcoded here from that
-// file's real response rather than polling it on every quote request. Domestic (DK->DK) only,
-// the one route confirmed configured; DAO_R (returns) is unaffected and keeps coming from
-// /products as before.
+// dao has two kinds of products. The "pickup" ones (DAO_H, DAO_P: dao fetches the parcels at
+// the sender) exist only on an own agreement with pickup, which no shop has. The "drop-off" ones
+// (DAO_STH, DAO_STS: the parcel is handed in at a dao shop) are what the shops use. They can be
+// booked on a shop's own dao agreement and on Shipmondo's agreement (checked against Shipmondo's
+// carrier setup file and POST /shipments/quote, 2 Dec 2026).
+// On some accounts /products does not list the drop-off products (only the slow carrier setup
+// file does), so they are added here for Denmark to Denmark. They are marked as having an own
+// agreement because Courier Copenhagen, the first shop, has one. A location without its own dao
+// agreement switches "Own agreement" off in the app; for tablets that have not chosen, the booking
+// route moves the parcel to Shipmondo's agreement by itself (src/lib/agreements.ts).
 const DAO_DOMESTIC_DROPOFF_PRODUCTS: ShipmondoProduct[] = [
   {
     code: 'DAO_STH',
@@ -152,7 +153,7 @@ function matchesCarrierName(productCarrierName: string, wanted?: string): boolea
   return a.includes(b) || b.includes(a)
 }
 
-export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' | 'originPostalCode' | 'destinationCountry' | 'destinationPostalCode' | 'parcels' | 'sender' | 'recipient' | 'carrierName' | 'deliveryLocation' | 'locationRates'>): Promise<ShippingQuote[]> {
+export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' | 'originPostalCode' | 'destinationCountry' | 'destinationPostalCode' | 'parcels' | 'sender' | 'recipient' | 'carrierName' | 'deliveryLocation' | 'locationRates' | 'ownAgreement'>): Promise<ShippingQuote[]> {
   const [rawProducts, rawQuotes] = await Promise.all([
     listProducts(draft.destinationCountry),
     fetchRealQuotes(draft).catch(() => [] as RawQuote[]),
@@ -192,7 +193,9 @@ export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' |
       customerPrice,
       currency: realQuote?.currency_code ?? 'DKK',
       estimatedDelivery: product.expected_transit_time ?? 'Contact us for delivery time',
-      metadata: { source: 'shipmondo', chargeableWeight: weight, requiresCustoms: product.customs_declaration_required, estimated, ownAgreement: product.own_agreement_available },
+      // The agreement the parcel is booked on: the location's choice in the app when there is one,
+      // otherwise the own agreement when Shipmondo lists one for the product (src/lib/agreements.ts).
+      metadata: { source: 'shipmondo', chargeableWeight: weight, requiresCustoms: product.customs_declaration_required, estimated, ownAgreement: draft.ownAgreement ?? product.own_agreement_available },
     })
   }
   return quotes.sort((a, b) => a.customerPrice - b.customerPrice)

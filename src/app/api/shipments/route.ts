@@ -1,5 +1,6 @@
 import { parseCustomsItems, parseShipmentRequest } from '@/lib/validation'
-import { refuseDetails, refuseRegisteredLetter, serverFault } from '@/lib/refusals'
+import { noteAgreementSwitch, refuseDetails, refuseNoOwnAgreement, refuseRegisteredLetter, serverFault } from '@/lib/refusals'
+import { bookOnAgreement, isNoOwnAgreementError } from '@/lib/agreements'
 import { mockQuotes } from '@/lib/shipping'
 import { getLiveQuotes } from '@/lib/shipmondo/quotes'
 import { createShipment } from '@/lib/shipmondo/shipments'
@@ -76,10 +77,19 @@ export async function POST(request: Request) {
 
     let result: { reference: string; tracking: string; shipmentId?: number }
     if (live) {
+      const carrier = input.carrierName || quote.carrier
+      const { productCode, serviceCodes } = quote
       try {
-        const booked = await createShipment(draft, { productCode: quote.productCode, serviceCodes: quote.serviceCodes, reference, requiresCustoms, ownAgreement: quote.metadata.ownAgreement ?? false })
+        // Own agreement or Shipmondo's: the location's choice when the app sent one. Without a
+        // choice, a parcel that cannot go on an own agreement is booked on Shipmondo's instead.
+        const { booked, switched } = await bookOnAgreement(
+          (ownAgreement) => createShipment(draft, { productCode, serviceCodes, reference, requiresCustoms, ownAgreement }),
+          { ownAgreement: quote.metadata.ownAgreement ?? false, chosenInApp: typeof input.ownAgreement === 'boolean' },
+        )
+        if (switched) noteAgreementSwitch(ROUTE, request, carrier)
         result = { reference, tracking: booked.external_pkg_no ?? booked.pkg_no, shipmentId: booked.id }
       } catch (err) {
+        if (isNoOwnAgreementError(err)) return refuseNoOwnAgreement(ROUTE, request, carrier)
         console.error('Shipmondo booking failed', err)
         const message = err instanceof Error ? err.message : 'The carrier rejected this shipment.'
         return Response.json({ error: { code: 'BOOKING_FAILED', message } }, { status: 502 })
