@@ -72,7 +72,9 @@ export class ShipmondoClient {
     return this.request<T>(path, { method: 'GET' })
   }
 
-  post<T>(path: string, data: unknown) {
-    return this.request<T>(path, { method: 'POST', body: JSON.stringify(data) })
+  // `signal` lets a caller give up after a while (AbortSignal.timeout), for questions that are not
+  // worth waiting long for.
+  post<T>(path: string, data: unknown, signal?: AbortSignal) {
+    return this.request<T>(path, { method: 'POST', body: JSON.stringify(data), signal })
   }
 }

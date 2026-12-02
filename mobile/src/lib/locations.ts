@@ -1,18 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
-// Each shop location (Courier Copenhagen, Pak og Send Lyngby, etc.) has its own domestic price
-// list, shared by every carrier at that location, and its own set of enabled carriers. This lives
+import { normalizeLocation, type CarrierName, type LocationConfig, type RateBracket } from './locationRules'
+
+// Each shop location (Courier Copenhagen, Pak og Send Lyngby, etc.) has its own set of enabled
+// carriers, its own domestic price list (one standard list, plus a list of its own for any carrier
+// that is priced differently) and, per carrier, the choice between the shop's own carrier agreement
+// and Shipmondo's. What a location is made of is described in locationRules.ts. It lives
 // on-device (not a secret, so AsyncStorage rather than SecureStore — SecureStore's per-value size
 // limit on Android is too small for ten locations' full price lists) and is sent to the server as
-// part of the shipment draft so /api/quotes and /api/shipments price exactly what this tablet shows.
-export type CarrierName = 'DAO' | 'Bring' | 'PostNord' | 'GLS'
-export type RateBracket = { maxWeight: number; service_point: number | null; home: number }
-export type LocationConfig = {
-  id: string
-  name: string
-  carriers: Record<CarrierName, boolean>
-  rates: RateBracket[]
-}
+// part of the shipment draft so /api/quotes and /api/shipments price and book exactly what this
+// tablet shows.
+export type { CarrierName, LocationConfig, RateBracket } from './locationRules'
 
 const LOCATIONS_KEY = 'pak-send-locations'
 const ACTIVE_LOCATION_KEY = 'pak-send-active-location'
@@ -64,10 +62,11 @@ export async function getLocations(): Promise<LocationConfig[]> {
   try {
     const raw = await AsyncStorage.getItem(LOCATIONS_KEY)
     if (!raw) return defaultLocations()
-    const saved = JSON.parse(raw) as LocationConfig[]
+    const saved = JSON.parse(raw) as Partial<LocationConfig>[]
     // Always return exactly the known ten locations, filling in defaults for anything missing from
-    // what was saved (e.g. an app update introduces a location that didn't exist on this device yet).
-    return defaultLocations().map((def) => saved.find((s) => s.id === def.id) ?? def)
+    // what was saved (e.g. an app update introduces a location that didn't exist on this device yet,
+    // or the saved data is from an app version without own price lists and agreement choices).
+    return defaultLocations().map((def) => normalizeLocation(saved.find((s) => s?.id === def.id), def))
   } catch {
     return defaultLocations()
   }

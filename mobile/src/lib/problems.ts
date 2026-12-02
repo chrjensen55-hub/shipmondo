@@ -54,5 +54,7 @@ export function explainError(err: unknown, tr: Tr, fallback: string): string {
   }
   // The server itself failed (also when it answered with an error page instead of a reason).
   if (err.code === 'SERVER_ERROR' || (!err.code && err.status >= 500)) return tr.serverFaultError
+  // The location chose "Own agreement" for this carrier, but its Shipmondo account has none.
+  if (err.code === 'NO_OWN_AGREEMENT') return tr.problemNoOwnAgreement
   return err.message || fallback
 }

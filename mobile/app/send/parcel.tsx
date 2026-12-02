@@ -6,6 +6,7 @@ import { TextField } from '@/components/TextField'
 import { WizardScreen } from '@/components/WizardScreen'
 import { useWizard, firstParcelSize } from '@/lib/wizard-context'
 import { useLocations } from '@/lib/location-context'
+import { ratesFor } from '@/lib/locationRules'
 import { boxSizeFor, weightBrackets } from '@/lib/carrierRates'
 import { useLang } from '@/lib/i18n'
 import type { Parcel } from '@/lib/types'
@@ -36,7 +37,7 @@ export default function ParcelStep() {
   const { activeLocation } = useLocations()
   const tr = useLang()
   const [weightChosen, setWeightChosen] = useState<Set<string>>(new Set())
-  const brackets = weightBrackets(draft.deliveryLocation, activeLocation.rates)
+  const brackets = weightBrackets(draft.deliveryLocation, ratesFor(activeLocation, draft.carrierName))
 
   function chooseWeight(id: string, maxWeight: number) {
     setWeightChosen((prev) => new Set(prev).add(id))
@@ -51,7 +52,7 @@ export default function ParcelStep() {
 
   function addParcel() {
     const id = `parcel-${Date.now()}`
-    setDraft((d) => ({ ...d, parcels: [...d.parcels, { id, ...firstParcelSize(d.deliveryLocation, activeLocation.rates) }] }))
+    setDraft((d) => ({ ...d, parcels: [...d.parcels, { id, ...firstParcelSize(d.deliveryLocation, ratesFor(activeLocation, d.carrierName)) }] }))
   }
 
   function removeParcel(id: string) {

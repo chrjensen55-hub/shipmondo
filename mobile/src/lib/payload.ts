@@ -21,6 +21,7 @@ function tidyAddress(address: Address): Address {
 }
 
 // A price depends on the route, the parcels and the two addresses. Customs lines play no part.
+// The agreement choice goes along only when the location has made one for this carrier.
 export function quotePayload(draft: ShipmentDraft) {
   return {
     originCountry: draft.originCountry,
@@ -33,6 +34,7 @@ export function quotePayload(draft: ShipmentDraft) {
     recipient: tidyAddress(draft.recipient),
     parcels: draft.parcels,
     locationRates: draft.locationRates,
+    ...(typeof draft.ownAgreement === 'boolean' ? { ownAgreement: draft.ownAgreement } : {}),
   }
 }
 

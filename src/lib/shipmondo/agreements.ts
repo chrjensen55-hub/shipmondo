@@ -41,9 +41,12 @@ function testRequest(carrier: AppCarrier, ownAgreement: boolean) {
   }
 }
 
+// The settings screen waits for this answer, so a slow Shipmondo counts as "could not be told".
+const ANSWER_WITHIN_MS = 8000
+
 async function ask(client: ShipmondoClient, carrier: AppCarrier, ownAgreement: boolean): Promise<boolean | null> {
   try {
-    await client.post('/shipments/quote', testRequest(carrier, ownAgreement))
+    await client.post('/shipments/quote', testRequest(carrier, ownAgreement), AbortSignal.timeout(ANSWER_WITHIN_MS))
     return agreementAnswer({ ok: true }, ownAgreement ? 'own' : 'shipmondo')
   } catch (error) {
     return agreementAnswer({ ok: false, error }, ownAgreement ? 'own' : 'shipmondo')

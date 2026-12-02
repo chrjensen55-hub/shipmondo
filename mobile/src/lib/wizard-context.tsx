@@ -3,6 +3,7 @@ import type { Address, DeliveryLocation, ShipmentDraft, ShippingQuote } from './
 import { boxSizeFor, weightBrackets, type DomesticBracket } from './carrierRates'
 import { useLocations } from './location-context'
 import { defaultLocations } from './locations'
+import { ownAgreementFor, ratesFor } from './locationRules'
 import { hasPhoneDigits } from './dialCodes'
 
 export const CARRIERS = [
@@ -74,11 +75,15 @@ export function WizardProvider({ children }: { children: ReactNode }) {
   const [needsCustoms, setNeedsCustoms] = useState(false)
 
   // Derived during render (not stored via an effect) so the draft always carries whichever
-  // location is currently active on this tablet, including a location switched mid-flow.
-  const draft = draftState.locationRates === activeLocation.rates ? draftState : { ...draftState, locationRates: activeLocation.rates }
+  // location is currently active on this tablet, including a location switched mid-flow: the
+  // price list of the chosen carrier (its own list, or the location's standard list) and the
+  // location's agreement choice for that carrier.
+  const rates = ratesFor(activeLocation, draftState.carrierName)
+  const ownAgreement = ownAgreementFor(activeLocation, draftState.carrierName)
+  const draft = draftState.locationRates === rates && draftState.ownAgreement === ownAgreement ? draftState : { ...draftState, locationRates: rates, ownAgreement }
 
   function reset() {
-    setDraft({ ...initialDraft(), locationRates: activeLocation.rates })
+    setDraft({ ...initialDraft(), locationRates: activeLocation.rates, ownAgreement: undefined })
     setQuotes([])
     setNeedsCustoms(false)
   }

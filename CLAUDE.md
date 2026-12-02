@@ -13,13 +13,19 @@ These are standing project rules. Read them before any change, and treat them as
 - After publishing a new version, delete GitHub releases beyond the 5 latest (`gh release delete`) so the count never exceeds 5.
 - Releases are published as separate GitHub releases (`mobile-vX.Y.Z`), each with its own APK asset. The download page lists whichever of them still exist.
 
-## 1a. Locations and prices
+## 1a. Locations, prices and agreements
 
 - The Admin > Settings screen has a "Location" section at the top, listing every shop location (Courier Copenhagen, Pak og Send Lyngby, Pak og Send Borups Allé, Location 4–10).
-- Choosing a location makes it the active location for that tablet and opens its price list for editing.
+- Choosing a location makes it the active location for that tablet and opens its carriers, agreements and prices for editing.
 - Customers on a tablet only ever see that tablet's active location's prices and enabled carriers.
-- Within one location, every enabled carrier shares the same price for a given weight bracket. Carriers can be turned on/off per location; an off carrier never appears in carrier selection.
-- Location data (carriers, prices) lives on-device (`mobile/src/lib/locations.ts` + `location-context.tsx`) and is sent to the server with each quote/booking request so pricing matches what the tablet shows.
+- Carriers can be turned on/off per location; an off carrier never appears in carrier selection.
+- Prices: a location has one standard price list, used by every carrier. Any carrier can be given a price list of its own; the standard list then no longer applies to that carrier. The customer pays the price from the list of the carrier they chose. (Owner's rule of 2 Dec 2026. Before that all carriers shared one list.)
+- Own agreement: each carrier has a switch per location. On books that carrier's parcels on the shop's own agreement with the carrier, as it is set up in the shop's Shipmondo account. Off books them on Shipmondo's agreement, which is the default. The choice is saved on the tablet and used for every price and booking.
+- A location without its own agreement with a carrier must always be able to book that carrier on Shipmondo's agreement. (Pak og Send Borups Allé could not book dao until 2 Dec 2026, because the server asked for an own agreement on every account.)
+- The first time a location is opened, the switches nobody has set yet are filled in from what Shipmondo reports for the tablet's account (`/api/agreements`) and saved, so a location with its own agreements keeps booking on them. A switch that was set by hand is never changed by the app.
+- A tablet that has made no choice (an app version before 1.12.0, or a location that was never opened) books as before: on the own agreement where Shipmondo lists one, and on Shipmondo's agreement when the account turns out to have none (`src/lib/agreements.ts`).
+- Nothing on the location screen is lost without a word: changes wait for Save, the line above Save says what is missing or not saved yet, an empty price cannot be saved, and leaving with unsaved changes asks first.
+- Location data lives on-device (`mobile/src/lib/locations.ts`, the rules in `mobile/src/lib/locationRules.ts`, `location-context.tsx`). The chosen carrier's price list and agreement choice are sent to the server with each quote/booking request, so the price and the booking match what the tablet shows.
 
 ## 2. Denmark → Denmark city from postal code
 
@@ -111,7 +117,7 @@ These are standing project rules. Read them before any change, and treat them as
 5. Layouts work on phone, tablet, and desktop.
 6. Existing carriers and international shipments still work.
 7. Exactly the 5 most recent app versions are listed on the download page — no more, no fewer.
-8. Switching the active location changes the prices and carriers customers see, and prices sent to the server match what was shown.
+8. Switching the active location changes the prices and carriers customers see, and prices sent to the server match what was shown. A carrier with prices of its own is charged from its own list, the other carriers from the standard list.
 9. Email and Phone fields stay visible above the keyboard with kiosk mode on and off; kiosk exit code works and blocks after 5 wrong tries.
 10. On the recipient step, choosing another country (e.g. United Kingdom) changes the phone code to that country (+44), and the code can still be changed by hand afterwards.
 11. A message sent from the website's Message Center shows in the app's Messages tab with its button; the unread count clears after it is opened; an answer from the app shows on the website.
@@ -119,3 +125,5 @@ These are standing project rules. Read them before any change, and treat them as
 13. On every step, tapping Back, Continue or a carrier logo several times quickly shows a spinner at once and moves exactly one step. The country lists are still in alphabetical order, in Danish and in English.
 14. A wrong e-mail (for example "ingen" or "anna@gmail") on the sender or recipient step greys out Continue and the line above it says the e-mail is not valid. A space after an e-mail does not matter.
 15. Start a parcel to a country outside the EU, open the customs step, go Back, change the country to Denmark and continue: the price comes and the parcel can be booked.
+16. On the location screen, "Own agreement" off for a carrier books that carrier on Shipmondo's agreement, and on books it on the shop's own agreement. The switches and the prices are still as saved after the app is closed and opened again.
+17. A carrier at a location without its own agreement can be booked: with the switch off, and also from a tablet that has not chosen (the server moves the parcel to Shipmondo's agreement).

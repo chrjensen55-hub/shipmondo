@@ -3,6 +3,7 @@ import { Image, Pressable, Text, View } from 'react-native'
 import { WizardScreen } from '@/components/WizardScreen'
 import { useWizard, SERVICE_POINT_LABEL, firstParcelSize, deliveryOptionsFor } from '@/lib/wizard-context'
 import { useLocations } from '@/lib/location-context'
+import { ratesFor } from '@/lib/locationRules'
 import { weightBrackets } from '@/lib/carrierRates'
 import { useLang } from '@/lib/i18n'
 import type { DeliveryLocation } from '@/lib/types'
@@ -23,8 +24,9 @@ export default function DeliveryStep() {
 
   function select(location: DeliveryLocation) {
     setDraft((d) => {
-      const brackets = weightBrackets(location, activeLocation.rates)
-      return { ...d, deliveryLocation: location, parcels: d.parcels.map((p) => (brackets.includes(p.weight) ? p : { ...p, ...firstParcelSize(location, activeLocation.rates) })) }
+      const rates = ratesFor(activeLocation, d.carrierName)
+      const brackets = weightBrackets(location, rates)
+      return { ...d, deliveryLocation: location, parcels: d.parcels.map((p) => (brackets.includes(p.weight) ? p : { ...p, ...firstParcelSize(location, rates) })) }
     })
   }
 

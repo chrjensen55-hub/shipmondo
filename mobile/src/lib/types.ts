@@ -26,7 +26,8 @@ export type Parcel = { id: string; weight: number; length: number; width: number
 export type DeliveryLocation = 'home' | 'service_point' | 'business'
 export type ShipmentItem = { id: string; description: string; quantity: number; unitValue: number; currency: string; weight: number; originCountry: string; hsCode?: string }
 // Sent to the server so /api/quotes and /api/shipments price using this tablet's active shop
-// location — see src/lib/locations.ts.
+// location: the price list of the chosen carrier, and whether that carrier is booked on the shop's
+// own agreement or on Shipmondo's (undefined = not chosen yet) — see src/lib/locationRules.ts.
 export type LocationRateBracket = { maxWeight: number; service_point: number | null; home: number }
 export type ShipmentDraft = {
   originCountry: string
@@ -43,6 +44,7 @@ export type ShipmentDraft = {
   exportReason?: string
   selectedQuoteId?: string
   locationRates?: LocationRateBracket[]
+  ownAgreement?: boolean
 }
 
 export type ShippingQuote = {
