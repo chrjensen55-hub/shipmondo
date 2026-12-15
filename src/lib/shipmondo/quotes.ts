@@ -2,12 +2,14 @@ import 'server-only'
 import { ShipmondoClient } from './client'
 import { listProducts } from './products'
 import { calculateCustomerPrice, totalChargeableWeight, type PricingRule } from '@/lib/shipping'
-import { isDomestic, rateForWeight } from '@/lib/carrierRates'
+import { priceListMatch, priceListNote } from '@/lib/carrierRates'
 import type { DeliveryLocation, ShipmentDraft, ShippingQuote } from '@/lib/types'
 import type { ShipmondoProduct } from './types'
 
-// Markup applied on top of Shipmondo's real quoted price (or, when a carrier can't be quoted for a
-// route, on top of an interim internal estimate — see the `estimated` flag on each quote's metadata).
+// Markup for a parcel the price list has no price for (heavier than its heaviest weight class):
+// applied on top of Shipmondo's real quoted price or, when a carrier can't be quoted for a route,
+// on top of an interim internal estimate — see the `estimated` flag on each quote's metadata.
+// A price that is on the price list is never marked up.
 export const DEFAULT_PRICING_RULE: PricingRule = { percentage: 30, minimumMargin: 40, rounding: 1 }
 const BASE_FEE = 75
 const PER_KG_DOMESTIC = 7
@@ -153,7 +155,7 @@ function matchesCarrierName(productCarrierName: string, wanted?: string): boolea
   return a.includes(b) || b.includes(a)
 }
 
-export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' | 'originPostalCode' | 'destinationCountry' | 'destinationPostalCode' | 'parcels' | 'sender' | 'recipient' | 'carrierName' | 'deliveryLocation' | 'locationRates' | 'ownAgreement'>): Promise<ShippingQuote[]> {
+export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' | 'originPostalCode' | 'destinationCountry' | 'destinationPostalCode' | 'parcels' | 'sender' | 'recipient' | 'carrierName' | 'deliveryLocation' | 'locationRates' | 'locationAbroadRates' | 'ownAgreement'>): Promise<ShippingQuote[]> {
   const [rawProducts, rawQuotes] = await Promise.all([
     listProducts(draft.destinationCountry),
     fetchRealQuotes(draft).catch(() => [] as RawQuote[]),
@@ -176,13 +178,18 @@ export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' |
     const estimated = !realQuote
     // Pak & Send's own published price list is authoritative for what the customer is quoted —
     // the same price applies no matter which carrier is booked, so it takes priority over
-    // Shipmondo's live /quotes/list price. Shipmondo's price (or, failing that, a generic per-kg
-    // guess) only fills in for weights the published list doesn't cover (e.g. over 35 kg).
-    const rateCardPrice = rateForWeight(draft.originCountry, draft.destinationCountry, draft.deliveryLocation, weight, draft.locationRates)
-    const purchasePrice = rateCardPrice ?? realQuote?.price ?? BASE_FEE + weight * (intl ? PER_KG_INTERNATIONAL : PER_KG_DOMESTIC)
-    // Domestic price-list rates are charged to the customer exactly as published, with no markup.
-    const domestic = isDomestic(draft.originCountry, draft.destinationCountry)
-    const customerPrice = domestic && rateCardPrice !== undefined ? rateCardPrice : calculateCustomerPrice(purchasePrice, DEFAULT_PRICING_RULE)
+    // Shipmondo's live /quotes/list price. The list is the active location's own (its standard
+    // list, or the chosen carrier's list), for Denmark and for abroad; abroad it is picked by the
+    // destination country's zone. Shipmondo's price (or, failing that, a generic per-kg guess)
+    // only fills in for weights the published list doesn't cover (e.g. over 35 kg in Denmark or
+    // over 20 kg abroad).
+    const listed = priceListMatch(draft.originCountry, draft.destinationCountry, draft.deliveryLocation, weight, draft.locationRates, draft.locationAbroadRates)
+    const purchasePrice = listed?.price ?? realQuote?.price ?? BASE_FEE + weight * (intl ? PER_KG_INTERNATIONAL : PER_KG_DOMESTIC)
+    // A price-list price is charged to the customer exactly as published, with no markup. Until
+    // 15 Dec 2026 that was only so inside Denmark: abroad the markup was added on top of the
+    // published price (Germany, 1 kg: 279 instead of 214). The markup now only applies when the
+    // price list has no price and the carrier's price is used.
+    const customerPrice = listed ? listed.price : calculateCustomerPrice(purchasePrice, DEFAULT_PRICING_RULE)
     quotes.push({
       id: `${product.carrier.code}-${product.code}`,
       carrier: product.carrier.name,
@@ -195,7 +202,15 @@ export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' |
       estimatedDelivery: product.expected_transit_time ?? 'Contact us for delivery time',
       // The agreement the parcel is booked on: the location's choice in the app when there is one,
       // otherwise the own agreement when Shipmondo lists one for the product (src/lib/agreements.ts).
-      metadata: { source: 'shipmondo', chargeableWeight: weight, requiresCustoms: product.customs_declaration_required, estimated, ownAgreement: draft.ownAgreement ?? product.own_agreement_available },
+      metadata: {
+        source: 'shipmondo',
+        chargeableWeight: weight,
+        requiresCustoms: product.customs_declaration_required,
+        estimated,
+        ownAgreement: draft.ownAgreement ?? product.own_agreement_available,
+        // Where the price came from in the price list; the review step shows it under the price.
+        ...priceListNote(listed),
+      },
     })
   }
   return quotes.sort((a, b) => a.customerPrice - b.customerPrice)
