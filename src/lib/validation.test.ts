@@ -87,6 +87,30 @@ describe('price request', () => {
     expect(text({ carrierName: undefined })).toBe('No carrier is chosen. Go back to the first step.')
   })
 
+  it("takes the location's abroad price list along for a parcel that leaves the country", () => {
+    const prices = { europe1: 311, europe2: 425, norway_switzerland_liechtenstein: 625, rest_of_world: 783, faroe_islands: 553, greenland: 736 }
+    const toGermany = { destinationCountry: 'DE', destinationPostalCode: '10115', recipient: address({ country: 'DE', postalCode: '10115', city: 'Berlin' }) }
+    const sent = parseQuoteRequest(quote({ ...toGermany, locationAbroadRates: [{ maxWeight: 5, prices }] }))
+    expect(sent.ok && sent.data.locationAbroadRates).toEqual([{ maxWeight: 5, prices }])
+    // App versions before 1.13.0 send none: the server then uses its default abroad list.
+    const none = parseQuoteRequest(quote(toGermany))
+    expect(none.ok && none.data.locationAbroadRates).toBeUndefined()
+    // An emptied price, a missing zone and an empty list are all refused, with the place to correct it.
+    const text = (locationAbroadRates: unknown) => describeProblems(problemsOf(parseQuoteRequest(JSON.parse(JSON.stringify(quote({ ...toGermany, locationAbroadRates }))))))
+    const refusal = "This location's price list has an empty or wrong price. Correct it in Admin → Settings → Location."
+    expect(text([{ maxWeight: 5, prices: { ...prices, greenland: 0 } }])).toBe(refusal)
+    expect(text([{ maxWeight: 5, prices: { ...prices, greenland: NaN } }])).toBe(refusal)
+    expect(text([{ maxWeight: 5, prices: { europe1: 311 } }])).toBe(refusal)
+    expect(text([])).toBe(refusal)
+  })
+
+  it('does not look at the abroad price list for a parcel that stays in the country', () => {
+    const broken = parseQuoteRequest(quote({ locationAbroadRates: [{ maxWeight: 5, prices: { europe1: 0 } }] }))
+    expect(broken.ok).toBe(true)
+    expect(broken.ok && broken.data.locationAbroadRates).toBeUndefined()
+    expect(parseShipmentRequest(booking({ locationAbroadRates: 'x' })).ok).toBe(true)
+  })
+
   it('says so when the request cannot be read at all', () => {
     expect(describeProblems(problemsOf(parseQuoteRequest(undefined)))).toBe('The request could not be read. Tap Refresh in the menu and start again.')
   })

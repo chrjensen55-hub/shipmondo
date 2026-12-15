@@ -32,6 +32,13 @@ const address = z.object({
 
 const parcel = z.object({ id: z.string(), weight: z.number().positive(), length: z.number().positive(), width: z.number().positive(), height: z.number().positive() })
 const locationRateBracket = z.object({ maxWeight: z.number().positive(), service_point: z.number().nonnegative().nullable(), home: z.number().nonnegative() })
+// One weight class of a location's abroad price list: a price for every zone of the price list.
+// An empty price (zero) is refused, so a parcel abroad is never priced from a half-filled list.
+const abroadPrice = z.number().positive()
+const locationAbroadRateBracket = z.object({
+  maxWeight: z.number().positive(),
+  prices: z.object({ europe1: abroadPrice, europe2: abroadPrice, norway_switzerland_liechtenstein: abroadPrice, rest_of_world: abroadPrice, faroe_islands: abroadPrice, greenland: abroadPrice }),
+})
 
 // A price needs the route, the parcels and both addresses. It does not depend on the customs
 // lines, so those are not looked at here: a half-filled customs line must never block a price.
@@ -44,6 +51,9 @@ const quoteSchema = z.object({
   deliveryLocation: z.enum(['home', 'service_point', 'business']),
   parcels: z.array(parcel).min(1),
   locationRates: z.array(locationRateBracket).nullish().transform((value) => value ?? undefined),
+  // The location's abroad price list for this carrier (app 1.13.0 and later). Without it the
+  // default abroad list on the server is used.
+  locationAbroadRates: z.array(locationAbroadRateBracket).min(1).nullish().transform((value) => value ?? undefined),
   // The location's choice for this carrier (app 1.12.0 and later): own agreement or Shipmondo's.
   ownAgreement: z.boolean().nullish().transform((value) => value ?? undefined),
   sender: address,
@@ -119,8 +129,16 @@ function parseWith<T>(schema: z.ZodType<T>, body: unknown, prefix: string[] = []
   return result.success ? { ok: true, data: result.data } : { ok: false, problems: toProblems(result.error, body, prefix) }
 }
 
-export const parseQuoteRequest = (body: unknown) => parseWith(quoteSchema, body)
-export const parseShipmentRequest = (body: unknown) => parseWith(shipmentSchema, body)
+// Only what a request needs is looked at. A parcel that stays in the country is never priced from
+// the abroad list, so an abroad list with a wrong price in it must not stop that parcel.
+function withoutUnusedPriceList(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
+  const { locationAbroadRates, ...rest } = body as Record<string, unknown>
+  return locationAbroadRates !== undefined && rest.originCountry === rest.destinationCountry ? rest : body
+}
+
+export const parseQuoteRequest = (body: unknown) => parseWith(quoteSchema, withoutUnusedPriceList(body))
+export const parseShipmentRequest = (body: unknown) => parseWith(shipmentSchema, withoutUnusedPriceList(body))
 export const parseCustomsItems = (items: unknown[]): Parsed<ShipmentItem[]> => parseWith(customsItemsSchema, items, ['items'])
 
 const PARTY: Record<string, string> = { sender: 'Sender', recipient: 'Recipient' }
@@ -161,7 +179,7 @@ function sentence({ path, problem }: FieldProblem): string {
     if (second === undefined) return 'This country needs customs details. Fill in the customs step.'
     return `Customs line ${Number(second) + 1}: the ${CUSTOMS_FIELD[third] ?? 'details'} ${problem === 'missing' ? 'is missing' : 'is not valid'}.`
   }
-  if (first === 'locationRates') return "This location's price list has an empty or wrong price. Correct it in Admin → Settings → Location."
+  if (first === 'locationRates' || first === 'locationAbroadRates') return "This location's price list has an empty or wrong price. Correct it in Admin → Settings → Location."
   if (first === 'carrierName') return 'No carrier is chosen. Go back to the first step.'
   if (first === 'deliveryLocation') return 'No delivery choice is made. Go back to the delivery step.'
   if (first === 'selectedQuoteId') return 'No price is chosen. Go back one step and continue again.'
