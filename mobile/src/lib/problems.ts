@@ -37,7 +37,7 @@ function sentence({ path, problem }: FieldProblem, tr: Tr): string {
     const label = ({ description: tr.contentsDescription, unitValue: tr.valueDkk, hsCode: tr.commodityCode } as Record<string, string>)[third]
     return label ? `${tr.itemLabel} ${Number(second) + 1}: ${label} ${problem === 'missing' ? tr.fieldMissing : tr.fieldInvalid}` : `${tr.itemLabel} ${Number(second) + 1}: ${tr.customsMissingHint}`
   }
-  if (first === 'locationRates') return tr.problemPriceList
+  if (first === 'locationRates' || first === 'locationAbroadRates') return tr.problemPriceList
   if (first === 'carrierName') return tr.problemCarrier
   return `${tr.problemOther} (${path || '?'}). ${tr.refreshAdvice}`
 }

@@ -1,11 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
+import { DEFAULT_ABROAD_RATES, cloneAbroadRates } from './abroadRates'
 import { normalizeLocation, type CarrierName, type LocationConfig, type RateBracket } from './locationRules'
 
 // Each shop location (Courier Copenhagen, Pak og Send Lyngby, etc.) has its own set of enabled
-// carriers, its own domestic price list (one standard list, plus a list of its own for any carrier
-// that is priced differently) and, per carrier, the choice between the shop's own carrier agreement
-// and Shipmondo's. What a location is made of is described in locationRules.ts. It lives
+// carriers, its own price lists for Denmark and for abroad (one standard list each, plus a list of
+// its own for any carrier that is priced differently) and, per carrier, the choice between the
+// shop's own carrier agreement and Shipmondo's. What a location is made of is described in
+// locationRules.ts, the abroad zones and default abroad prices in abroadRates.ts. It lives
 // on-device (not a secret, so AsyncStorage rather than SecureStore — SecureStore's per-value size
 // limit on Android is too small for ten locations' full price lists) and is sent to the server as
 // part of the shipment draft so /api/quotes and /api/shipments price and book exactly what this
@@ -42,11 +44,14 @@ function cloneRates(rates: RateBracket[]): RateBracket[] {
   return rates.map((r) => ({ ...r }))
 }
 
+// Every location starts with the same abroad price list ("POSTPAKKER UDLAND 2026", see
+// abroadRates.ts) and changes its own copy in Admin → Settings → Location.
 export function defaultLocations(): LocationConfig[] {
+  const abroad = () => cloneAbroadRates(DEFAULT_ABROAD_RATES)
   return [
-    { id: 'courier-copenhagen', name: 'Courier Copenhagen', carriers: { ...ALL_CARRIERS_ON }, rates: cloneRates(COURIER_COPENHAGEN_RATES) },
-    { id: 'lyngby', name: 'Pak og Send Lyngby', carriers: { ...ALL_CARRIERS_ON }, rates: cloneRates(LYNGBY_RATES) },
-    { id: 'borups-alle', name: 'Pak og Send Borups Allé', carriers: { ...ALL_CARRIERS_ON }, rates: cloneRates(COURIER_COPENHAGEN_RATES) },
+    { id: 'courier-copenhagen', name: 'Courier Copenhagen', carriers: { ...ALL_CARRIERS_ON }, rates: cloneRates(COURIER_COPENHAGEN_RATES), abroadRates: abroad() },
+    { id: 'lyngby', name: 'Pak og Send Lyngby', carriers: { ...ALL_CARRIERS_ON }, rates: cloneRates(LYNGBY_RATES), abroadRates: abroad() },
+    { id: 'borups-alle', name: 'Pak og Send Borups Allé', carriers: { ...ALL_CARRIERS_ON }, rates: cloneRates(COURIER_COPENHAGEN_RATES), abroadRates: abroad() },
     // Free slots, set up later — start as a copy of Courier Copenhagen so the app never shows an
     // empty price list.
     ...Array.from({ length: 7 }, (_, i) => ({
@@ -54,6 +59,7 @@ export function defaultLocations(): LocationConfig[] {
       name: `Location ${i + 4}`,
       carriers: { ...ALL_CARRIERS_ON },
       rates: cloneRates(COURIER_COPENHAGEN_RATES),
+      abroadRates: abroad(),
     })),
   ]
 }

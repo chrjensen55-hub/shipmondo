@@ -27,6 +27,10 @@ const DIAL: Record<string, string> = {
   TH: '+66', TL: '+670', TG: '+228', TO: '+676', TT: '+1868', TN: '+216', TR: '+90', TM: '+993',
   TV: '+688', UG: '+256', UA: '+380', AE: '+971', GB: '+44', US: '+1', UY: '+598', UZ: '+998',
   VU: '+678', VA: '+379', VE: '+58', VN: '+84', YE: '+967', ZM: '+260', ZW: '+263',
+  // Added 15 Dec 2026 with the countries themselves. Guernsey and Jersey use the United Kingdom's
+  // +44 and are left out on purpose: a second and third country with +44 would be read back
+  // before the United Kingdom. Their numbers are typed with the United Kingdom's code.
+  FO: '+298', GI: '+350', GL: '+299',
 }
 
 export type DialCode = { code: string; name: string; dial: string; flag: string }
