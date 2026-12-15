@@ -21,8 +21,11 @@ function tidyAddress(address: Address): Address {
 }
 
 // A price depends on the route, the parcels and the two addresses. Customs lines play no part.
-// The agreement choice goes along only when the location has made one for this carrier.
+// The agreement choice goes along only when the location has made one for this carrier, and the
+// abroad price list only when the parcel leaves the country: a parcel inside Denmark is priced
+// from the Denmark list alone, so nothing in the abroad list can stop it.
 export function quotePayload(draft: ShipmentDraft) {
+  const abroad = draft.destinationCountry !== draft.originCountry
   return {
     originCountry: draft.originCountry,
     originPostalCode: tidy(draft.originPostalCode),
@@ -34,6 +37,7 @@ export function quotePayload(draft: ShipmentDraft) {
     recipient: tidyAddress(draft.recipient),
     parcels: draft.parcels,
     locationRates: draft.locationRates,
+    ...(abroad && draft.locationAbroadRates ? { locationAbroadRates: draft.locationAbroadRates } : {}),
     ...(typeof draft.ownAgreement === 'boolean' ? { ownAgreement: draft.ownAgreement } : {}),
   }
 }

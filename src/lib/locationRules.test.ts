@@ -2,20 +2,29 @@ import { describe, expect, it } from 'vitest'
 // The tablet app's rules for a shop location. The file has no React Native code in it, so it can
 // be checked here together with what the server does with the result.
 import {
+  abroadPriceProblems,
+  abroadRatesFor,
   agreementWarning,
+  hasOwnAbroadRates,
   hasOwnRates,
   normalizeLocation,
   ownAgreementFor,
   priceProblems,
   ratesFor,
   sameSettings,
+  withAbroadPrice,
   withAgreementsFromShipmondo,
+  withOwnAbroadRates,
   withOwnAgreement,
   withOwnRates,
   withPrice,
+  withoutOwnAbroadRates,
   withoutOwnRates,
   type LocationConfig,
 } from '../../mobile/src/lib/locationRules'
+import { DEFAULT_ABROAD_RATES, cloneAbroadRates } from '../../mobile/src/lib/abroadRates'
+import { bookingPayload, quotePayload } from '../../mobile/src/lib/payload'
+import type { ShipmentDraft } from '../../mobile/src/lib/types'
 import { parseQuoteRequest } from './validation'
 import { rateForWeight } from './carrierRates'
 
@@ -28,6 +37,7 @@ const location = (over: Partial<LocationConfig> = {}): LocationConfig => ({
     { maxWeight: 5, service_point: 98, home: 149 },
     { maxWeight: 35, service_point: null, home: 379 },
   ],
+  abroadRates: cloneAbroadRates(DEFAULT_ABROAD_RATES),
   ...over,
 })
 
@@ -109,6 +119,117 @@ describe('prices per carrier', () => {
   })
 })
 
+describe('abroad prices per location and carrier', () => {
+  const address = (country: string) => ({ fullName: 'Anna Jensen', address1: 'Borups Allé 1', postalCode: '2200', city: 'København N', country, email: 'anna@example.dk', phone: '+45 33257725' })
+  // What the wizard holds for a parcel from this location with this carrier to this country.
+  const draftFor = (shop: LocationConfig, carrierName: string, destinationCountry: string, weight = 5): ShipmentDraft => ({
+    originCountry: 'DK',
+    originPostalCode: '2200',
+    destinationCountry,
+    destinationPostalCode: '10115',
+    carrierName,
+    deliveryLocation: 'home',
+    sender: address('DK'),
+    recipient: address(destinationCountry),
+    parcels: [{ id: 'parcel-1', weight, length: 40, width: 30, height: 20 }],
+    contentsType: 'GOODS',
+    items: [],
+    locationRates: ratesFor(shop, carrierName),
+    locationAbroadRates: abroadRatesFor(shop, carrierName),
+  })
+  // The price the server takes from what the tablet sends.
+  const price = (draft: ShipmentDraft) => {
+    const parsed = parseQuoteRequest(quotePayload(draft))
+    if (!parsed.ok) throw new Error(`the request was refused: ${JSON.stringify(parsed.problems)}`)
+    return rateForWeight(parsed.data.originCountry, parsed.data.destinationCountry, 'home', draft.parcels[0].weight, parsed.data.locationRates, parsed.data.locationAbroadRates)
+  }
+
+  it('starts every location with the price list, for every carrier', () => {
+    const shop = location()
+    expect(shop.abroadRates).toEqual(DEFAULT_ABROAD_RATES)
+    for (const carrier of ['DAO', 'Bring', 'PostNord', 'GLS'] as const) {
+      expect(abroadRatesFor(shop, carrier)).toBe(shop.abroadRates)
+      expect(hasOwnAbroadRates(shop, carrier)).toBe(false)
+    }
+    expect(abroadRatesFor(shop, undefined)).toBe(shop.abroadRates)
+    expect(price(draftFor(shop, 'GLS', 'DE'))).toBe(389)
+  })
+
+  it('lets a location change its own standard abroad price for all carriers', () => {
+    // Europe 1, 2 – 5 kg: 389 on the price list, 311 at this location.
+    const shop = withAbroadPrice(location(), 'standard', 2, 'europe1', 311)
+    expect(price(draftFor(shop, 'GLS', 'DE'))).toBe(311)
+    expect(price(draftFor(shop, 'PostNord', 'FR'))).toBe(311)
+    // Another zone, another weight class and another location are untouched.
+    expect(price(draftFor(shop, 'GLS', 'NO'))).toBe(625)
+    expect(price(draftFor(shop, 'GLS', 'DE', 1))).toBe(214)
+    expect(price(draftFor(location(), 'GLS', 'DE'))).toBe(389)
+    expect(DEFAULT_ABROAD_RATES[2].prices.europe1).toBe(389)
+  })
+
+  it("starts a carrier's own abroad prices as a copy of the standard abroad prices", () => {
+    const shop = withOwnAbroadRates(location(), 'GLS')
+    expect(hasOwnAbroadRates(shop, 'GLS')).toBe(true)
+    expect(abroadRatesFor(shop, 'GLS')).toEqual(shop.abroadRates)
+    expect(abroadRatesFor(shop, 'GLS')).not.toBe(shop.abroadRates)
+    expect(abroadRatesFor(shop, 'DAO')).toBe(shop.abroadRates)
+    // Its Denmark prices are a separate choice and still the standard ones.
+    expect(hasOwnRates(shop, 'GLS')).toBe(false)
+  })
+
+  it("charges a carrier with abroad prices of its own from its own list, the others from the standard list", () => {
+    let shop = withOwnAbroadRates(location(), 'GLS')
+    shop = withAbroadPrice(shop, 'GLS', 2, 'europe1', 349)
+    shop = withAbroadPrice(shop, 'standard', 2, 'europe1', 399)
+    expect(price(draftFor(shop, 'GLS', 'DE'))).toBe(349)
+    expect(price(draftFor(shop, 'PostNord', 'DE'))).toBe(399)
+    expect(price(draftFor(shop, 'DAO', 'DE'))).toBe(399)
+    // Greenland with GLS still comes from GLS's own list, which started as a copy.
+    expect(price(draftFor(shop, 'GLS', 'GL'))).toBe(736)
+  })
+
+  it('goes back to the standard abroad prices when the own abroad prices are removed', () => {
+    const shop = withoutOwnAbroadRates(withAbroadPrice(withOwnAbroadRates(location(), 'GLS'), 'GLS', 0, 'greenland', 450), 'GLS')
+    expect(hasOwnAbroadRates(shop, 'GLS')).toBe(false)
+    expect(abroadRatesFor(shop, 'GLS')).toBe(shop.abroadRates)
+    expect(price(draftFor(shop, 'GLS', 'GL', 1))).toBe(487)
+  })
+
+  it('keeps Denmark and abroad apart: own Denmark prices do not change the abroad prices', () => {
+    const shop = withPrice(withOwnRates(location(), 'DAO'), 'DAO', 0, 'home', 99)
+    expect(hasOwnAbroadRates(shop, 'DAO')).toBe(false)
+    expect(price(draftFor(shop, 'DAO', 'DE'))).toBe(389)
+    expect(price(draftFor(shop, 'DAO', 'DK', 1))).toBe(99)
+  })
+
+  it('keeps the same object for the same carrier, so the wizard does not redraw for nothing', () => {
+    const shop = withOwnAbroadRates(location(), 'GLS')
+    expect(abroadRatesFor(shop, 'GLS')).toBe(abroadRatesFor(shop, 'GLS'))
+    expect(abroadRatesFor(shop, 'DAO')).toBe(abroadRatesFor(shop, 'Bring'))
+  })
+
+  it('finds every empty abroad price and says where it is', () => {
+    let shop = withOwnAbroadRates(location(), 'GLS')
+    shop = withAbroadPrice(shop, 'standard', 1, 'greenland', 0)
+    shop = withAbroadPrice(shop, 'GLS', 0, 'europe2', 0)
+    expect(abroadPriceProblems(shop)).toEqual([
+      { list: 'standard', from: 1, to: 2, zone: 'greenland' },
+      { list: 'GLS', from: 0, to: 1, zone: 'europe2' },
+    ])
+    expect(abroadPriceProblems(location())).toEqual([])
+    // An empty abroad price is not a missing Denmark price, and the other way round.
+    expect(priceProblems(shop)).toEqual([])
+  })
+
+  it('sends the abroad price list only for a parcel that leaves the country', () => {
+    const shop = location()
+    expect(quotePayload(draftFor(shop, 'GLS', 'DE')).locationAbroadRates).toBe(shop.abroadRates)
+    expect('locationAbroadRates' in quotePayload(draftFor(shop, 'GLS', 'DK'))).toBe(false)
+    expect(bookingPayload(draftFor(shop, 'GLS', 'GL'), true, 'key-12345678').locationAbroadRates).toBe(shop.abroadRates)
+    expect('locationAbroadRates' in bookingPayload(draftFor(shop, 'GLS', 'DK'), false, 'key-12345678')).toBe(false)
+  })
+})
+
 describe('own agreement per carrier', () => {
   it('has no choice until one is made', () => {
     expect(ownAgreementFor(location(), 'DAO')).toBeUndefined()
@@ -154,6 +275,32 @@ describe('saved data', () => {
     expect(read.ownAgreement).toBeUndefined()
   })
 
+  it('gives a location saved by an app version before 1.13.0 the abroad price list, and keeps the rest', () => {
+    const old = { id: 'borups-alle', name: 'Pak og Send Borups Allé', carriers: { DAO: true, Bring: false, PostNord: true, GLS: true }, rates: [{ maxWeight: 1, service_point: 59, home: 79 }], carrierRates: { DAO: [{ maxWeight: 1, service_point: 49, home: 69 }] }, ownAgreement: { DAO: false } }
+    const read = normalizeLocation(old, fallback)
+    expect(read.abroadRates).toEqual(DEFAULT_ABROAD_RATES)
+    expect(read.carrierAbroadRates).toBeUndefined()
+    expect(read.rates).toEqual(old.rates)
+    expect(ratesFor(read, 'DAO')[0].home).toBe(69)
+    expect(ownAgreementFor(read, 'DAO')).toBe(false)
+    expect(read.carriers.Bring).toBe(false)
+  })
+
+  it('reads abroad prices back as they were saved', () => {
+    const changed = withAbroadPrice(withAbroadPrice(withOwnAbroadRates(fallback, 'GLS'), 'GLS', 0, 'greenland', 450), 'standard', 2, 'europe1', 311)
+    const read = normalizeLocation(JSON.parse(JSON.stringify(changed)), fallback)
+    expect(read.abroadRates[2].prices.europe1).toBe(311)
+    expect(abroadRatesFor(read, 'GLS')[0].prices.greenland).toBe(450)
+    expect(abroadRatesFor(read, 'DAO')[0].prices.greenland).toBe(487)
+    expect(sameSettings(read, changed)).toBe(true)
+  })
+
+  it('falls back to the default abroad list for a broken one', () => {
+    const read = normalizeLocation({ abroadRates: [{ maxWeight: 1, prices: { europe1: 214 } }] as never, carrierAbroadRates: { GLS: 'x' as never } }, fallback)
+    expect(read.abroadRates).toBe(fallback.abroadRates)
+    expect(read.carrierAbroadRates).toBeUndefined()
+  })
+
   it('reads own prices and agreement choices back as they were saved', () => {
     const saved = JSON.parse(JSON.stringify(withOwnAgreement(withPrice(withOwnRates(fallback, 'DAO'), 'DAO', 0, 'home', 99), 'DAO', false)))
     const read = normalizeLocation(saved, fallback)
@@ -175,5 +322,9 @@ describe('saved data', () => {
     expect(sameSettings(fallback, withOwnAgreement(fallback, 'DAO', false))).toBe(false)
     expect(sameSettings(fallback, withPrice(fallback, 'standard', 0, 'home', 120))).toBe(false)
     expect(sameSettings(fallback, withOwnRates(fallback, 'DAO'))).toBe(false)
+    expect(sameSettings(fallback, withAbroadPrice(fallback, 'standard', 0, 'greenland', 500))).toBe(false)
+    expect(sameSettings(fallback, withOwnAbroadRates(fallback, 'GLS'))).toBe(false)
+    // Typing a price and typing the old one back is not a change.
+    expect(sameSettings(fallback, withAbroadPrice(withAbroadPrice(fallback, 'standard', 0, 'greenland', 500), 'standard', 0, 'greenland', 487))).toBe(true)
   })
 })

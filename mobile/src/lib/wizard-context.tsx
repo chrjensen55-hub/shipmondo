@@ -1,9 +1,9 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import type { Address, DeliveryLocation, ShipmentDraft, ShippingQuote } from './types'
-import { boxSizeFor, weightBrackets, type DomesticBracket } from './carrierRates'
+import { boxSizeFor, weightBrackets, type AbroadWeightClass, type DomesticBracket } from './carrierRates'
 import { useLocations } from './location-context'
 import { defaultLocations } from './locations'
-import { ownAgreementFor, ratesFor } from './locationRules'
+import { abroadRatesFor, ownAgreementFor, ratesFor } from './locationRules'
 import { hasPhoneDigits } from './dialCodes'
 
 export const CARRIERS = [
@@ -32,14 +32,14 @@ export const HS_CODE_RE = /^\d{6}(\d{2}){0,3}$/
 
 const blankAddress = (country = 'DK'): Address => ({ fullName: '', company: '', address1: '', address2: '', postalCode: '', city: '', country, email: '', phone: '' })
 
-export function firstParcelSize(location: DeliveryLocation, domesticBrackets?: DomesticBracket[]) {
-  const brackets = weightBrackets(location, domesticBrackets)
+export function firstParcelSize(location: DeliveryLocation, domesticBrackets?: DomesticBracket[], abroadBrackets?: AbroadWeightClass[]) {
+  const brackets = weightBrackets(location, domesticBrackets, abroadBrackets)
   const first = brackets[0]
   return first !== undefined ? { weight: first, ...boxSizeFor(first) } : { weight: 1, length: 30, width: 20, height: 8 }
 }
 
 function initialDraft(): ShipmentDraft {
-  const rates = defaultLocations()[0].rates
+  const { rates, abroadRates } = defaultLocations()[0]
   return {
     originCountry: 'DK',
     originPostalCode: '',
@@ -49,10 +49,11 @@ function initialDraft(): ShipmentDraft {
     deliveryLocation: 'home',
     sender: blankAddress(),
     recipient: blankAddress('DK'),
-    parcels: [{ id: 'parcel-1', ...firstParcelSize('home', rates) }],
+    parcels: [{ id: 'parcel-1', ...firstParcelSize('home', rates, abroadRates) }],
     contentsType: 'GOODS',
     items: [],
     locationRates: rates,
+    locationAbroadRates: abroadRates,
   }
 }
 
@@ -76,14 +77,18 @@ export function WizardProvider({ children }: { children: ReactNode }) {
 
   // Derived during render (not stored via an effect) so the draft always carries whichever
   // location is currently active on this tablet, including a location switched mid-flow: the
-  // price list of the chosen carrier (its own list, or the location's standard list) and the
-  // location's agreement choice for that carrier.
+  // price lists of the chosen carrier for Denmark and for abroad (its own list, or the location's
+  // standard list) and the location's agreement choice for that carrier.
   const rates = ratesFor(activeLocation, draftState.carrierName)
+  const abroadRates = abroadRatesFor(activeLocation, draftState.carrierName)
   const ownAgreement = ownAgreementFor(activeLocation, draftState.carrierName)
-  const draft = draftState.locationRates === rates && draftState.ownAgreement === ownAgreement ? draftState : { ...draftState, locationRates: rates, ownAgreement }
+  const draft =
+    draftState.locationRates === rates && draftState.locationAbroadRates === abroadRates && draftState.ownAgreement === ownAgreement
+      ? draftState
+      : { ...draftState, locationRates: rates, locationAbroadRates: abroadRates, ownAgreement }
 
   function reset() {
-    setDraft({ ...initialDraft(), locationRates: activeLocation.rates, ownAgreement: undefined })
+    setDraft({ ...initialDraft(), locationRates: activeLocation.rates, locationAbroadRates: activeLocation.abroadRates, ownAgreement: undefined })
     setQuotes([])
     setNeedsCustoms(false)
   }

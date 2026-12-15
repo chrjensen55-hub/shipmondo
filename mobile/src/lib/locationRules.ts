@@ -1,6 +1,8 @@
 // What a shop location is made of, and the rules for reading it. No React Native code in here, so
 // the server's tests can check it too (src/lib/locationRules.test.ts).
 
+import { ABROAD_ZONES, cloneAbroadRates, isAbroadRates, type AbroadBracket, type AbroadZone } from './abroadRates'
+
 export const CARRIER_NAMES = ['DAO', 'Bring', 'PostNord', 'GLS'] as const
 export type CarrierName = (typeof CARRIER_NAMES)[number]
 
@@ -16,6 +18,12 @@ export type LocationConfig = {
   rates: RateBracket[]
   // A carrier's own price list, for a carrier that is priced differently from the standard list.
   carrierRates?: Partial<Record<CarrierName, RateBracket[]>>
+  // The standard price list for parcels going abroad (one price per zone and weight class): every
+  // carrier uses it unless it has an abroad list of its own below.
+  abroadRates: AbroadBracket[]
+  // A carrier's own abroad price list. It is separate from the carrier's own Denmark list: a
+  // carrier can have its own prices for Denmark, for abroad, for both or for neither.
+  carrierAbroadRates?: Partial<Record<CarrierName, AbroadBracket[]>>
   // Per carrier: true books on this shop's own agreement with the carrier, false on Shipmondo's
   // agreement. A carrier that is missing here has not been chosen yet; the server then decides
   // per parcel from what Shipmondo reports.
@@ -34,6 +42,16 @@ export function hasOwnRates(location: LocationConfig, carrier: CarrierName): boo
 export function ratesFor(location: LocationConfig, carrierName?: string): RateBracket[] {
   if (isCarrierName(carrierName)) return location.carrierRates?.[carrierName] ?? location.rates
   return location.rates
+}
+
+export function hasOwnAbroadRates(location: LocationConfig, carrier: CarrierName): boolean {
+  return Array.isArray(location.carrierAbroadRates?.[carrier])
+}
+
+/** The abroad price list that counts for this carrier: its own list, or the location's standard abroad list. */
+export function abroadRatesFor(location: LocationConfig, carrierName?: string): AbroadBracket[] {
+  if (isCarrierName(carrierName)) return location.carrierAbroadRates?.[carrierName] ?? location.abroadRates
+  return location.abroadRates
 }
 
 /** The location's agreement choice for this carrier, or undefined when none was made. */
@@ -55,6 +73,20 @@ export function withoutOwnRates(location: LocationConfig, carrier: CarrierName):
   return { ...location, carrierRates: rest }
 }
 
+/** Gives the carrier its own abroad price list, starting as a copy of the standard abroad list. */
+export function withOwnAbroadRates(location: LocationConfig, carrier: CarrierName): LocationConfig {
+  if (hasOwnAbroadRates(location, carrier)) return location
+  return { ...location, carrierAbroadRates: { ...location.carrierAbroadRates, [carrier]: cloneAbroadRates(location.abroadRates) } }
+}
+
+/** Removes the carrier's own abroad price list, so it uses the standard abroad list again. */
+export function withoutOwnAbroadRates(location: LocationConfig, carrier: CarrierName): LocationConfig {
+  if (!hasOwnAbroadRates(location, carrier)) return location
+  const rest = { ...location.carrierAbroadRates }
+  delete rest[carrier]
+  return { ...location, carrierAbroadRates: rest }
+}
+
 export function withOwnAgreement(location: LocationConfig, carrier: CarrierName, ownAgreement: boolean): LocationConfig {
   return { ...location, ownAgreement: { ...location.ownAgreement, [carrier]: ownAgreement } }
 }
@@ -67,6 +99,14 @@ export function withPrice(location: LocationConfig, list: 'standard' | CarrierNa
   if (list === 'standard') return { ...location, rates: change(location.rates) }
   const own = location.carrierRates?.[list]
   return own ? { ...location, carrierRates: { ...location.carrierRates, [list]: change(own) } } : location
+}
+
+/** Changes one abroad price in the standard abroad list ('standard') or in a carrier's own abroad list. */
+export function withAbroadPrice(location: LocationConfig, list: 'standard' | CarrierName, index: number, zone: AbroadZone, price: number): LocationConfig {
+  const change = (rates: AbroadBracket[]) => rates.map((bracket, i) => (i === index ? { ...bracket, prices: { ...bracket.prices, [zone]: price } } : bracket))
+  if (list === 'standard') return { ...location, abroadRates: change(location.abroadRates) }
+  const own = location.carrierAbroadRates?.[list]
+  return own ? { ...location, carrierAbroadRates: { ...location.carrierAbroadRates, [list]: change(own) } } : location
 }
 
 export type PriceProblem = { list: 'standard' | CarrierName; from: number; to: number; column: PriceColumn }
@@ -83,6 +123,24 @@ export function priceProblems(location: LocationConfig): PriceProblem[] {
   check('standard', location.rates)
   for (const carrier of CARRIER_NAMES) {
     const own = location.carrierRates?.[carrier]
+    if (own) check(carrier, own)
+  }
+  return problems
+}
+
+export type AbroadPriceProblem = { list: 'standard' | CarrierName; from: number; to: number; zone: AbroadZone }
+
+/** Every abroad price that is empty or zero, in screen order. An abroad list with one of these is not saved. */
+export function abroadPriceProblems(location: LocationConfig): AbroadPriceProblem[] {
+  const problems: AbroadPriceProblem[] = []
+  const check = (list: 'standard' | CarrierName, rates: AbroadBracket[]) =>
+    rates.forEach((bracket, i) => {
+      const from = i === 0 ? 0 : rates[i - 1].maxWeight
+      for (const zone of ABROAD_ZONES) if (!(bracket.prices[zone] > 0)) problems.push({ list, from, to: bracket.maxWeight, zone })
+    })
+  check('standard', location.abroadRates)
+  for (const carrier of CARRIER_NAMES) {
+    const own = location.carrierAbroadRates?.[carrier]
     if (own) check(carrier, own)
   }
   return problems
@@ -122,10 +180,13 @@ export function normalizeLocation(saved: Partial<LocationConfig> | undefined, fa
   const isRates = (value: unknown): value is RateBracket[] =>
     Array.isArray(value) && value.length > 0 && value.every((b) => b && typeof b.maxWeight === 'number' && typeof b.home === 'number' && (b.service_point === null || typeof b.service_point === 'number'))
   const carrierRates: Partial<Record<CarrierName, RateBracket[]>> = {}
+  const carrierAbroadRates: Partial<Record<CarrierName, AbroadBracket[]>> = {}
   const ownAgreement: Partial<Record<CarrierName, boolean>> = {}
   for (const carrier of CARRIER_NAMES) {
     const own = saved.carrierRates?.[carrier]
     if (isRates(own)) carrierRates[carrier] = own
+    const ownAbroad = saved.carrierAbroadRates?.[carrier]
+    if (isAbroadRates(ownAbroad)) carrierAbroadRates[carrier] = ownAbroad
     const agreement = saved.ownAgreement?.[carrier]
     if (typeof agreement === 'boolean') ownAgreement[carrier] = agreement
   }
@@ -135,6 +196,9 @@ export function normalizeLocation(saved: Partial<LocationConfig> | undefined, fa
     carriers: { ...fallback.carriers, ...(saved.carriers ?? {}) },
     rates: isRates(saved.rates) ? saved.rates : fallback.rates,
     ...(Object.keys(carrierRates).length ? { carrierRates } : {}),
+    // A location saved by an app version before 1.13.0 has no abroad prices yet: it gets the default list.
+    abroadRates: isAbroadRates(saved.abroadRates) ? saved.abroadRates : fallback.abroadRates,
+    ...(Object.keys(carrierAbroadRates).length ? { carrierAbroadRates } : {}),
     ...(Object.keys(ownAgreement).length ? { ownAgreement } : {}),
   }
 }
@@ -146,6 +210,8 @@ export function sameSettings(a: LocationConfig, b: LocationConfig): boolean {
       carriers: CARRIER_NAMES.map((c) => l.carriers[c]),
       rates: l.rates,
       carrierRates: CARRIER_NAMES.map((c) => l.carrierRates?.[c] ?? null),
+      abroadRates: l.abroadRates.map((b) => [b.maxWeight, ...ABROAD_ZONES.map((zone) => b.prices[zone])]),
+      carrierAbroadRates: CARRIER_NAMES.map((c) => l.carrierAbroadRates?.[c]?.map((b) => [b.maxWeight, ...ABROAD_ZONES.map((zone) => b.prices[zone])]) ?? null),
       ownAgreement: CARRIER_NAMES.map((c) => l.ownAgreement?.[c] ?? null),
     })
   return tidy(a) === tidy(b)

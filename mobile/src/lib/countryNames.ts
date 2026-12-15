@@ -5,6 +5,7 @@ import type { Lang } from './i18n'
 // English name from countries.ts.
 const DA: Record<string, string> = {
   DK: 'Danmark', SE: 'Sverige', NO: 'Norge', FI: 'Finland', IS: 'Island', DE: 'Tyskland', NL: 'Holland',
+  FO: 'Færøerne', GL: 'Grønland',
   BE: 'Belgien', LU: 'Luxembourg', FR: 'Frankrig', ES: 'Spanien', PT: 'Portugal', IT: 'Italien',
   AT: 'Østrig', CH: 'Schweiz', LI: 'Liechtenstein', PL: 'Polen', CZ: 'Tjekkiet', SK: 'Slovakiet',
   HU: 'Ungarn', SI: 'Slovenien', HR: 'Kroatien', BA: 'Bosnien-Hercegovina', RS: 'Serbien',

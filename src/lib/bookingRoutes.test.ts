@@ -90,6 +90,88 @@ describe('POST /api/quotes', () => {
   })
 })
 
+// Parcels abroad: the customer pays the abroad price list's own price for the recipient's country
+// ("POSTPAKKER UDLAND 2026"), or the location's own price when the tablet sends its list.
+describe('POST /api/quotes for a parcel abroad', () => {
+  const BOX: Record<number, { length: number; width: number; height: number }> = { 1: { length: 30, width: 20, height: 8 }, 2: { length: 32, width: 25, height: 12 }, 5: { length: 40, width: 30, height: 20 }, 10: { length: 45, width: 35, height: 25 }, 15: { length: 50, width: 40, height: 30 }, 20: { length: 50, width: 40, height: 30 }, 35: { length: 60, width: 45, height: 35 } }
+  const abroad = (country: string, kg: number, over: Record<string, unknown> = {}) =>
+    draft({ destinationCountry: country, destinationPostalCode: '10115', recipient: address({ fullName: 'Max Mustermann', address1: 'Unter den Linden 1', postalCode: '10115', city: 'Berlin', country }), parcels: [{ id: 'parcel-1', weight: kg, ...BOX[kg] }], ...over })
+  const quoteFor = async (body: unknown) => {
+    const res = await quotes(post('/api/quotes', body))
+    return { status: res.status, body: await res.json() }
+  }
+  const priceFor = async (body: unknown) => (await quoteFor(body)).body.data[0].customerPrice
+  // The abroad price list as a tablet sends it, with one price changed by the location.
+  const LIST = [
+    { maxWeight: 1, prices: { europe1: 214, europe2: 267, norway_switzerland_liechtenstein: 467, rest_of_world: 511, faroe_islands: 484, greenland: 487 } },
+    { maxWeight: 2, prices: { europe1: 259, europe2: 298, norway_switzerland_liechtenstein: 510, rest_of_world: 625, faroe_islands: 512, greenland: 590 } },
+    { maxWeight: 5, prices: { europe1: 389, europe2: 425, norway_switzerland_liechtenstein: 625, rest_of_world: 783, faroe_islands: 553, greenland: 736 } },
+    { maxWeight: 10, prices: { europe1: 503, europe2: 558, norway_switzerland_liechtenstein: 758, rest_of_world: 1149, faroe_islands: 752, greenland: 1154 } },
+    { maxWeight: 15, prices: { europe1: 598, europe2: 720, norway_switzerland_liechtenstein: 920, rest_of_world: 1605, faroe_islands: 1000, greenland: 1628 } },
+    { maxWeight: 20, prices: { europe1: 773, europe2: 892, norway_switzerland_liechtenstein: 1092, rest_of_world: 2060, faroe_islands: 1147, greenland: 2134 } },
+  ]
+  const ownList = (weightIndex: number, zone: string, price: number) => LIST.map((bracket, i) => (i === weightIndex ? { ...bracket, prices: { ...bracket.prices, [zone]: price } } : bracket))
+
+  it('charges exactly the price list, with nothing added (before: the list price plus a markup)', async () => {
+    expect(await priceFor(abroad('DE', 1))).toBe(214)
+    expect(await priceFor(abroad('DE', 2))).toBe(259)
+    expect(await priceFor(abroad('DE', 5))).toBe(389)
+    expect(await priceFor(abroad('GR', 5))).toBe(425)
+    expect(await priceFor(abroad('NO', 10))).toBe(758)
+    expect(await priceFor(abroad('US', 20))).toBe(2060)
+    expect(await priceFor(abroad('FO', 15))).toBe(1000)
+  })
+
+  it('gives a price for Greenland', async () => {
+    const { status, body } = await quoteFor(abroad('GL', 1))
+    expect(status).toBe(200)
+    expect(body.data[0].customerPrice).toBe(487)
+    expect(body.data[0].metadata.priceList).toEqual({ area: 'abroad', zone: 'greenland', maxWeight: 1 })
+  })
+
+  it('says which zone and weight class the price came from, for the review step', async () => {
+    expect((await quoteFor(abroad('DE', 5))).body.data[0].metadata.priceList).toEqual({ area: 'abroad', zone: 'europe1', maxWeight: 5 })
+    expect((await quoteFor(draft())).body.data[0].metadata.priceList).toEqual({ area: 'denmark', maxWeight: 1 })
+  })
+
+  it("charges the location's own abroad price when the tablet sends its list", async () => {
+    expect(await priceFor(abroad('DE', 5, { locationAbroadRates: ownList(2, 'europe1', 311) }))).toBe(311)
+    expect(await priceFor(abroad('GL', 1, { locationAbroadRates: ownList(0, 'greenland', 450) }))).toBe(450)
+    // The same list, another country and weight: the printed price.
+    expect(await priceFor(abroad('NO', 10, { locationAbroadRates: ownList(2, 'europe1', 311) }))).toBe(758)
+  })
+
+  it('uses the default abroad list for an app version that sends none', async () => {
+    const body = abroad('DE', 5)
+    expect('locationAbroadRates' in body).toBe(false)
+    expect(await priceFor(body)).toBe(389)
+  })
+
+  it('still charges the Denmark price list inside Denmark', async () => {
+    expect(await priceFor(draft())).toBe(119)
+    expect(await priceFor(draft({ locationRates: [{ maxWeight: 1, service_point: 59, home: 79 }, { maxWeight: 2, service_point: 74, home: 98 }, { maxWeight: 5, service_point: 109, home: 129 }], parcels: [{ id: 'parcel-1', weight: 2, ...BOX[2] }] }))).toBe(98)
+  })
+
+  it('refuses an abroad list with an empty price, and says where to correct it', async () => {
+    const { status, body } = await quoteFor(abroad('DE', 5, { locationAbroadRates: ownList(2, 'europe1', 0) }))
+    expect(status).toBe(400)
+    expect(body.error.message).toBe("This location's price list has an empty or wrong price. Correct it in Admin → Settings → Location.")
+  })
+
+  it('never lets the abroad list stop a parcel inside Denmark', async () => {
+    const { status, body } = await quoteFor(draft({ locationAbroadRates: ownList(2, 'europe1', 0) }))
+    expect(status).toBe(200)
+    expect(body.data[0].customerPrice).toBe(119)
+  })
+
+  it('marks a parcel heavier than the abroad list as not on the price list', async () => {
+    const { status, body } = await quoteFor(abroad('DE', 35))
+    expect(status).toBe(200)
+    expect(body.data[0].metadata.offPriceList).toBe(true)
+    expect(body.data[0].metadata.priceList).toBeUndefined()
+  })
+})
+
 describe('POST /api/shipments', () => {
   const booking = (over: Record<string, unknown> = {}) => ({ ...draft(), selectedQuoteId: 'quote-gls', confirmation: true, idempotencyKey: `test-${Math.random().toString(36).slice(2)}-key`, ...over })
 
@@ -114,5 +196,12 @@ describe('POST /api/shipments', () => {
     const res = await shipments(post('/api/shipments', booking({ registeredLetter: true })))
     expect(res.status).toBe(400)
     expect((await res.json()).error.code).toBe('REGISTERED_LETTER_DISCONTINUED')
+  })
+
+  it('books a parcel to Greenland', async () => {
+    const greenland = { destinationCountry: 'GL', destinationPostalCode: '3900', recipient: address({ fullName: 'Aqqaluk Petersen', address1: 'Aqqusinersuaq 1', postalCode: '3900', city: 'Nuuk', country: 'GL', phone: '+299 321000' }) }
+    const res = await shipments(post('/api/shipments', booking(greenland)))
+    expect(res.status).toBe(201)
+    expect((await res.json()).data.reference).toMatch(/^PS-\d+$/)
   })
 })

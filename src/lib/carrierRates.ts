@@ -14,25 +14,32 @@ const DOMESTIC_BRACKETS: DomesticBracket[] = [
   { maxWeight: 35, service_point: null, home: 379 },
 ]
 
-// "POSTPAKKER UDLAND 2026 - FRB": one price per weight class per zone (no Home/Collect split).
-export type IntlZone = 'europe1' | 'europe2' | 'norway_switzerland_liechtenstein' | 'rest_of_world' | 'faroe_islands' | 'greenland'
-type IntlBracket = { maxWeight: number; prices: Record<IntlZone, number> }
-const INTERNATIONAL_BRACKETS: IntlBracket[] = [
+// "POSTPAKKER UDLAND 2026" (the sheet of 15 Dec 2026): one price per weight class per zone, in DKK
+// including VAT. The price is the same for a pickup point, a home address and a business address.
+// These are the prices every location starts with. The tablet app keeps its own copy
+// (mobile/src/lib/abroadRates.ts) and sends the active location's list with each request, so a
+// location that has changed its prices is charged its own. Change both copies together;
+// abroadRates.test.ts fails when they differ.
+export const INTL_ZONES = ['europe1', 'europe2', 'norway_switzerland_liechtenstein', 'rest_of_world', 'faroe_islands', 'greenland'] as const
+export type IntlZone = (typeof INTL_ZONES)[number]
+export type IntlBracket = { maxWeight: number; prices: Record<IntlZone, number> }
+export const INTERNATIONAL_BRACKETS: IntlBracket[] = [
   { maxWeight: 1, prices: { europe1: 214, europe2: 267, norway_switzerland_liechtenstein: 467, rest_of_world: 511, faroe_islands: 484, greenland: 487 } },
   { maxWeight: 2, prices: { europe1: 259, europe2: 298, norway_switzerland_liechtenstein: 510, rest_of_world: 625, faroe_islands: 512, greenland: 590 } },
-  { maxWeight: 5, prices: { europe1: 311, europe2: 356, norway_switzerland_liechtenstein: 556, rest_of_world: 783, faroe_islands: 553, greenland: 736 } },
+  { maxWeight: 5, prices: { europe1: 389, europe2: 425, norway_switzerland_liechtenstein: 625, rest_of_world: 783, faroe_islands: 553, greenland: 736 } },
   { maxWeight: 10, prices: { europe1: 503, europe2: 558, norway_switzerland_liechtenstein: 758, rest_of_world: 1149, faroe_islands: 752, greenland: 1154 } },
   { maxWeight: 15, prices: { europe1: 598, europe2: 720, norway_switzerland_liechtenstein: 920, rest_of_world: 1605, faroe_islands: 1000, greenland: 1628 } },
   { maxWeight: 20, prices: { europe1: 773, europe2: 892, norway_switzerland_liechtenstein: 1092, rest_of_world: 2060, faroe_islands: 1147, greenland: 2134 } },
 ]
 
-// Country groupings from the price list's own footnote. Norway/Switzerland/Liechtenstein get their
-// own dedicated column on the sheet, so they're matched before the general Europe 2 list.
-const EUROPE_1 = new Set(['BE', 'BG', 'CY', 'EE', 'FI', 'FR', 'IE', 'IT', 'HR', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'GB', 'SE', 'CZ', 'DE', 'HU', 'AT'])
+// Country groupings from the price list's own footnote. Norway/Switzerland/Liechtenstein, the
+// Faroe Islands and Greenland have their own columns on the sheet. Every other country that is not
+// named here is "rest of world".
+const EUROPE_1 = new Set(['BE', 'BG', 'CY', 'EE', 'FI', 'FR', 'IE', 'IT', 'HR', 'LV', 'LT', 'LU', 'MT', 'MC', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'GB', 'SE', 'CZ', 'DE', 'HU', 'AT'])
 const EUROPE_2 = new Set(['AL', 'AD', 'AM', 'AZ', 'BA', 'GE', 'GI', 'GG', 'GR', 'BY', 'IS', 'JE', 'KZ', 'KG', 'MK', 'MD', 'ME', 'RU', 'SM', 'RS', 'TJ', 'TR', 'UA', 'UZ', 'VA'])
 const NORWAY_SWITZERLAND_LIECHTENSTEIN = new Set(['NO', 'CH', 'LI'])
 
-function intlZoneFor(countryCode: string): IntlZone {
+export function intlZoneFor(countryCode: string): IntlZone {
   if (countryCode === 'FO') return 'faroe_islands'
   if (countryCode === 'GL') return 'greenland'
   if (NORWAY_SWITZERLAND_LIECHTENSTEIN.has(countryCode)) return 'norway_switzerland_liechtenstein'
@@ -45,23 +52,44 @@ export function isDomestic(originCountry: string, destinationCountry: string): b
   return originCountry === destinationCountry
 }
 
+// Where a price came from in the price list: the Denmark list or the abroad list (with its zone),
+// and the weight class. The review step shows it under the price.
+export type PriceListMatch = { price: number; area: 'denmark' | 'abroad'; zone?: IntlZone; maxWeight: number }
+
 /**
- * Pak & Send's real price (DKK) for this route/location/weight, or undefined once it exceeds the
- * max weight. `overrideBrackets` is the active shop location's own price list, sent by the native
- * app (each location — e.g. Courier Copenhagen vs. Pak og Send Lyngby — publishes its own domestic
- * prices); it takes priority over the hardcoded default below, which stays as the fallback when no
- * location override is sent (e.g. the web app's own callers).
+ * The price list entry for this route/location/weight, or undefined when the list has no price for
+ * it (heavier than the heaviest weight class, or a pickup point class that is not offered).
+ * `overrideBrackets` and `overrideAbroad` are the active shop location's own Denmark and abroad
+ * price lists for the chosen carrier, sent by the native app (each location — e.g. Courier
+ * Copenhagen vs. Pak og Send Lyngby — sets its own prices, and a carrier can have a list of its
+ * own). They take priority over the defaults in this file, which stay as the fallback when no
+ * location list is sent (the web app's own callers, and app versions before 1.13.0 for abroad).
  */
-export function rateForWeight(originCountry: string, destinationCountry: string, location: DeliveryLocation, weightKg: number, overrideBrackets?: DomesticBracket[]): number | undefined {
+export function priceListMatch(originCountry: string, destinationCountry: string, location: DeliveryLocation, weightKg: number, overrideBrackets?: DomesticBracket[], overrideAbroad?: IntlBracket[]): PriceListMatch | undefined {
   if (isDomestic(originCountry, destinationCountry)) {
     const brackets = overrideBrackets ?? DOMESTIC_BRACKETS
     const bracket = brackets.find((b) => weightKg <= b.maxWeight)
     if (!bracket) return undefined
     // Business (erhverv) parcels go to an address like Home, so they use the Home price.
-    return location === 'service_point' ? (bracket.service_point ?? undefined) : bracket.home
+    const price = location === 'service_point' ? (bracket.service_point ?? undefined) : bracket.home
+    return price === undefined ? undefined : { price, area: 'denmark', maxWeight: bracket.maxWeight }
   }
   const zone = intlZoneFor(destinationCountry)
-  return INTERNATIONAL_BRACKETS.find((b) => weightKg <= b.maxWeight)?.prices[zone]
+  const bracket = (overrideAbroad ?? INTERNATIONAL_BRACKETS).find((b) => weightKg <= b.maxWeight)
+  const price = bracket?.prices[zone]
+  // A price of zero is an empty field, never a free parcel.
+  return bracket && typeof price === 'number' && price > 0 ? { price, area: 'abroad', zone, maxWeight: bracket.maxWeight } : undefined
+}
+
+/** What a quote says about where its price came from: the price list entry, or that the price list has none. */
+export function priceListNote(match: PriceListMatch | undefined): { priceList: { area: 'denmark' | 'abroad'; zone?: IntlZone; maxWeight: number } } | { offPriceList: true } {
+  if (!match) return { offPriceList: true }
+  return { priceList: { area: match.area, ...(match.zone ? { zone: match.zone } : {}), maxWeight: match.maxWeight } }
+}
+
+/** Pak & Send's real price (DKK) for this route/location/weight, or undefined when the price list has none. See priceListMatch. */
+export function rateForWeight(originCountry: string, destinationCountry: string, location: DeliveryLocation, weightKg: number, overrideBrackets?: DomesticBracket[], overrideAbroad?: IntlBracket[]): number | undefined {
+  return priceListMatch(originCountry, destinationCountry, location, weightKg, overrideBrackets, overrideAbroad)?.price
 }
 
 function uniqueSorted(values: number[]): number[] {
@@ -85,8 +113,12 @@ export function maxWeightFor(location: DeliveryLocation): number | undefined {
   return brackets[brackets.length - 1]
 }
 
+// The suggested box of a weight class must not weigh more by volume (length × width × height / 5000)
+// than the class itself, or the parcel is charged in the next class up. That happened to the 2 kg
+// class until 15 Dec 2026: its box was the 3 kg one (2.6 kg by volume), so it cost the 5 kg price.
 const BOX_SIZES: (BoxSize & { upTo: number })[] = [
   { upTo: 1, length: 30, width: 20, height: 8 },
+  { upTo: 2, length: 32, width: 25, height: 12 },
   { upTo: 3, length: 35, width: 25, height: 15 },
   { upTo: 5, length: 40, width: 30, height: 20 },
   { upTo: 10, length: 45, width: 35, height: 25 },

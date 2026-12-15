@@ -45,6 +45,23 @@ export default function ReviewStep() {
   const parcelUnit = parcelCount > 1 ? tr.parcelPlural : tr.parcelSingular
   const canSubmit = confirmed && !booking && !missingHsCode && !!quote
 
+  // Under the price of a parcel going abroad: the zone of the price list and the weight class the
+  // price belongs to (for example "Europe 1 · up to 5 kg"), so customer and staff can check it
+  // against the price list. A parcel the price list has no price for says so instead.
+  const abroad = draft.destinationCountry !== draft.originCountry
+  const listed = quote?.metadata.priceList
+  const zoneName: Record<string, string> = {
+    europe1: tr.zoneEurope1,
+    europe2: tr.zoneEurope2,
+    norway_switzerland_liechtenstein: tr.zoneNorwaySwitzerlandLiechtenstein,
+    rest_of_world: tr.zoneRestOfWorld,
+    faroe_islands: tr.zoneFaroeIslands,
+    greenland: tr.zoneGreenland,
+  }
+  let priceNote: string | undefined
+  if (abroad && listed?.area === 'abroad' && listed.zone) priceNote = `${zoneName[listed.zone]} · ${tr.priceUpToKg.replace('{kg}', String(listed.maxWeight))}`
+  else if (abroad && quote?.metadata.offPriceList) priceNote = tr.priceNotOnList
+
   const servicePointName = (draft.carrierName && SERVICE_POINT_LABEL[draft.carrierName]) || tr.servicePointFallback
   const deliveryName = draft.deliveryLocation === 'service_point' ? servicePointName : draft.deliveryLocation === 'business' ? tr.businessDelivery : tr.homeDelivery
 
@@ -61,20 +78,24 @@ export default function ReviewStep() {
       error={error}
     >
       <View className="rounded-md border border-line bg-white">
-        <View className="flex-row items-center justify-between gap-3 p-4">
-          <View className="flex-shrink flex-row items-center gap-3">
-            <CarrierLogo name={draft.carrierName ?? quote?.carrier ?? ''} size={44} />
-            <View className="flex-shrink gap-0.5">
-              <Text className="text-base font-bold text-ink">{quote?.serviceName}</Text>
-              <Text className="text-sm text-muted">
-                {localCountryName(draft.originCountry, lang)} → {localCountryName(draft.destinationCountry, lang)}
-              </Text>
+        <View className="gap-1.5 p-4">
+          <View className="flex-row items-center justify-between gap-3">
+            <View className="flex-shrink flex-row items-center gap-3">
+              <CarrierLogo name={draft.carrierName ?? quote?.carrier ?? ''} size={44} />
+              <View className="flex-shrink gap-0.5">
+                <Text className="text-base font-bold text-ink">{quote?.serviceName}</Text>
+                <Text className="text-sm text-muted">
+                  {localCountryName(draft.originCountry, lang)} → {localCountryName(draft.destinationCountry, lang)}
+                </Text>
+              </View>
+            </View>
+            <View className="max-w-[55%] items-end">
+              <Text className="text-right text-xs font-semibold text-muted">{abroad ? `${tr.priceToLabel} ${localCountryName(draft.destinationCountry, lang)}` : tr.priceLabel}</Text>
+              <Text className="text-2xl font-bold text-ocean">{quote?.customerPrice} DKK</Text>
             </View>
           </View>
-          <View className="items-end">
-            <Text className="text-xs font-semibold text-muted">{tr.priceLabel}</Text>
-            <Text className="text-2xl font-bold text-ocean">{quote?.customerPrice} DKK</Text>
-          </View>
+          {/* On a line of its own, so a long zone name never squeezes the carrier and the price. */}
+          {priceNote ? <Text className="text-right text-xs text-muted sm:text-sm">{priceNote}</Text> : null}
         </View>
 
         <View className="gap-4 border-t border-line p-4 sm:flex-row sm:gap-6">
