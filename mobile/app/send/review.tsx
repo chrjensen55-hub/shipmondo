@@ -5,6 +5,7 @@ import * as Crypto from 'expo-crypto'
 import { Truck, Package, UserRound, MapPin, AlertTriangle, Check, type LucideIcon } from 'lucide-react-native'
 import { WizardScreen } from '@/components/WizardScreen'
 import { CarrierLogo } from '@/components/CarrierLogo'
+import { PriceText } from '@/components/PriceText'
 import { useWizard, HS_CODE_RE, SERVICE_POINT_LABEL } from '@/lib/wizard-context'
 import { localCountryName } from '@/lib/countryNames'
 import { api } from '@/lib/api'
@@ -84,7 +85,7 @@ export default function ReviewStep() {
             </View>
             <View className="max-w-[55%] items-end">
               <Text className="text-right text-xs font-semibold text-muted">{abroad ? `${tr.priceToLabel} ${localCountryName(draft.destinationCountry, lang)}` : tr.priceLabel}</Text>
-              <Text className="text-2xl font-bold text-ocean">{quote ? formatPrice(quote.customerPrice, lang) : ''} DKK</Text>
+              <PriceText size="total" amount={quote ? formatPrice(quote.customerPrice, lang) : ''} />
             </View>
           </View>
           {/* On a line of its own, so a long delivery name never squeezes the carrier and the price. */}

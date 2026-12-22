@@ -1,28 +1,19 @@
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import { Package, Plus, Ruler, Trash2, CheckCircle2 } from 'lucide-react-native'
+import { Plus, Ruler, Trash2 } from 'lucide-react-native'
 import { TextField } from '@/components/TextField'
+import { WeightTiles } from '@/components/WeightTiles'
 import { WizardScreen } from '@/components/WizardScreen'
 import { useWizard, firstParcelSize } from '@/lib/wizard-context'
 import { boxSizeFor, weightClasses } from '@/lib/carrierRates'
-import { formatWeightRange } from '@/lib/format'
-import { useLang, useLangCode } from '@/lib/i18n'
+import { useLang } from '@/lib/i18n'
 import type { Parcel } from '@/lib/types'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const boxWeightImage = require('../../assets/images/box-weight.png')
 const boxSizeImage = require('../../assets/images/box-size.png')
 /* eslint-enable @typescript-eslint/no-require-imports */
-
-// Box icon size steps up in fixed increments across the bracket range so the largest boxes read as
-// bigger without a 35 kg box becoming 35x the size of a 1 kg one.
-function iconSizeFor(index: number, total: number) {
-  const min = 22
-  const max = 40
-  if (total <= 1) return max
-  return Math.round(min + ((max - min) * index) / (total - 1))
-}
 
 export default function ParcelStep() {
   const router = useRouter()
@@ -115,7 +106,6 @@ function ParcelCard({
   onRemove: () => void
 }) {
   const tr = useLang()
-  const lang = useLangCode()
   return (
     <View className="gap-3.5 rounded-md border border-line bg-white p-4">
       <View className="flex-row items-center justify-between">
@@ -129,35 +119,7 @@ function ParcelCard({
           </Pressable>
         )}
       </View>
-      <View className="flex-row flex-wrap gap-2.5">
-        {brackets.map((max, i) => {
-          const lower = i === 0 ? 0 : brackets[i - 1]
-          const selected = selectedWeight === max
-          const box = boxSizeFor(max)
-          return (
-            <Pressable
-              key={max}
-              accessibilityRole="radio"
-              accessibilityState={{ selected }}
-              accessibilityLabel={`${formatWeightRange(lower, max, lang)}, ${tr.maxSizeLabel} ${box.length}×${box.width}×${box.height} cm`}
-              onPress={() => onChooseWeight(max)}
-              className={`min-h-[104px] w-[31%] items-center justify-center gap-1 rounded-md border-2 px-1 py-2.5 active:bg-line sm:min-h-[124px] ${selected ? 'border-ocean bg-mint' : 'border-line bg-white'}`}
-            >
-              {selected && (
-                <View className="absolute right-1.5 top-1.5">
-                  <CheckCircle2 size={18} color="#0B4F82" fill="#ffffff" />
-                </View>
-              )}
-              <Package size={iconSizeFor(i, brackets.length)} color={selected ? '#0B4F82' : '#6B7280'} strokeWidth={1.75} />
-              {/* Plain "0,5 - 1 kg" at a single unit, so the range reads at a glance without converting grams. */}
-              <Text className={`text-center text-sm font-bold sm:text-lg ${selected ? 'text-ocean' : 'text-ink'}`}>{formatWeightRange(lower, max, lang)}</Text>
-              <Text className="text-center text-xs text-muted sm:text-sm">
-                {tr.maxSizeLabel} {box.length}×{box.width}×{box.height} cm
-              </Text>
-            </Pressable>
-          )
-        })}
-      </View>
+      <WeightTiles classes={brackets} selected={selectedWeight} onChoose={onChooseWeight} />
       {selectedWeight !== null && (
         <View className="gap-2.5">
           <View className="flex-row items-center gap-1.5">

@@ -18,6 +18,7 @@ module.exports = {
         line: '#E2E8F0',
         white: '#ffffff',
         orange: '#F59E0B',
+        'orange-dark': '#D97706',
         sky: '#38bdf8',
         ocean: '#0B4F82',
         error: '#a33b2e',

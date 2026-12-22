@@ -1,6 +1,7 @@
 import { Pressable, Text, View } from 'react-native'
 import { ChevronRight } from 'lucide-react-native'
 import type { ShipmondoShipment } from '@/lib/types'
+import { PriceText } from './PriceText'
 
 // Shipmondo sends prices as text such as "119.0". Show whole kroner without the ".0".
 export function formatPrice(price: string) {
@@ -31,7 +32,7 @@ export function ShipmentRow({ shipment, onPress }: { shipment: ShipmondoShipment
           {shipment.carrier_code} · {shipment.description}
         </Text>
       </View>
-      <Text className="text-base font-bold text-ocean">{formatPrice(shipment.price)} DKK</Text>
+      <PriceText size="line" amount={formatPrice(shipment.price)} />
       <ChevronRight size={20} color="#94A3B8" />
     </Pressable>
   )

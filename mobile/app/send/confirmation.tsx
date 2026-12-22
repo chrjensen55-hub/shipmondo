@@ -136,7 +136,9 @@ function Row({ label, value }: { label: string; value: string }) {
   return (
     <View className="flex-row items-center justify-between gap-3">
       <Text className="text-sm text-muted sm:text-base">{label}</Text>
-      <Text className="flex-shrink text-right text-sm font-bold text-ink sm:text-base">{value}</Text>
+      {/* The value takes the rest of the line instead of being exactly as wide as its words: a text
+          that fits exactly can lose its last word ("DKK") on some tablets (see PriceText). */}
+      <Text className="flex-1 text-right text-sm font-bold text-ink sm:text-base">{value}</Text>
     </View>
   )
 }

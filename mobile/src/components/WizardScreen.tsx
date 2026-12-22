@@ -1,7 +1,8 @@
-import { memo, type ReactNode, type RefObject } from 'react'
-import { Image, Text, View, type ImageSourcePropType, type ScrollView, type ScrollViewProps } from 'react-native'
+import { memo, type ReactNode } from 'react'
+import { Image, Text, View, type ImageSourcePropType, type ScrollViewProps } from 'react-native'
 import { useIsFocused, useRouter } from 'expo-router'
 import { Button } from './Button'
+import { Pulse } from './Pulse'
 import { KeyboardAwareScreen } from './KeyboardAwareScreen'
 import { StepProgress } from './StepProgress'
 import { useLang } from '@/lib/i18n'
@@ -19,12 +20,15 @@ type Props = ScrollViewProps & {
   continueLabel?: string
   continueDisabled?: boolean
   continueLoading?: boolean
+  // For a page whose main action is not a plain Continue (the price check: Calculate price): the
+  // orange button, a small picture in front of its label, and a gentle movement while it can be tapped.
+  continueVariant?: 'primary' | 'accent'
+  continueIcon?: ReactNode
+  continuePulse?: boolean
   // One short line above the buttons that says what is still needed while Continue is disabled.
   continueHint?: string
   error?: string
   hideBack?: boolean
-  // For a step that scrolls itself (the price check scrolls to its answer).
-  scrollViewRef?: RefObject<ScrollView | null>
   children: React.ReactNode
 }
 
@@ -51,7 +55,7 @@ export function WizardScreen(props: Props) {
   )
 }
 
-function WizardFrame({ title, subtitle, step, icon, icons, onContinue, continueLabel, continueDisabled, continueLoading, continueHint, error, hideBack, scrollViewRef, children, ...scrollProps }: Props) {
+function WizardFrame({ title, subtitle, step, icon, icons, onContinue, continueLabel, continueDisabled, continueLoading, continueVariant, continueIcon, continuePulse, continueHint, error, hideBack, children, ...scrollProps }: Props) {
   const router = useRouter()
   const tr = useLang()
   // Back and Continue show a spinner the moment they are tapped, and a second tap does nothing.
@@ -59,6 +63,9 @@ function WizardFrame({ title, subtitle, step, icon, icons, onContinue, continueL
   const showBack = !hideBack && router.canGoBack()
   const continuing = tap.busy === 'continue' || !!continueLoading
   const pictures = icons ?? (icon ? [icon] : [])
+  const continueButton = onContinue ? (
+    <Button label={continueLabel ?? tr.continueAction} variant={continueVariant} icon={continueIcon} size="lg" onPress={() => tap.run('continue', onContinue)} disabled={continueDisabled} loading={continuing} />
+  ) : null
   const footer =
     showBack || onContinue ? (
       <View className="border-t border-line bg-white px-6 pb-4 pt-3">
@@ -69,9 +76,7 @@ function WizardFrame({ title, subtitle, step, icon, icons, onContinue, continueL
               {showBack ? <Button label={tr.backAction} variant="secondary" size="lg" onPress={() => tap.run('back', () => router.back())} loading={tap.busy === 'back'} /> : null}
             </View>
             <View className="flex-[3]">
-              {onContinue ? (
-                <Button label={continueLabel ?? tr.continueAction} size="lg" onPress={() => tap.run('continue', onContinue)} disabled={continueDisabled} loading={continuing} />
-              ) : null}
+              {continueButton && continuePulse !== undefined ? <Pulse active={continuePulse && !continueDisabled && !continuing}>{continueButton}</Pulse> : continueButton}
             </View>
           </View>
         </View>
@@ -79,7 +84,7 @@ function WizardFrame({ title, subtitle, step, icon, icons, onContinue, continueL
     ) : null
 
   return (
-    <KeyboardAwareScreen footer={footer} scrollViewRef={scrollViewRef} contentContainerClassName="px-6 pb-8 pt-20" {...scrollProps}>
+    <KeyboardAwareScreen footer={footer} contentContainerClassName="px-6 pb-8 pt-20" {...scrollProps}>
       <View className={`w-full ${CONTENT_MAX_WIDTH} gap-4 self-center`}>
         {step ? <StepProgress step={step} /> : null}
         <View className="gap-3 sm:flex-row sm:items-center sm:gap-4">

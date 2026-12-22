@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react'
 import { ActivityIndicator, Pressable, Text, type PressableProps } from 'react-native'
 
-type Variant = 'primary' | 'secondary' | 'neutral' | 'destructive'
+type Variant = 'primary' | 'accent' | 'secondary' | 'neutral' | 'destructive'
 type Size = 'md' | 'lg'
 
 type Props = PressableProps & {
@@ -9,13 +10,19 @@ type Props = PressableProps & {
   // lg is for the main action bar and other single, important actions on a counter tablet.
   size?: Size
   loading?: boolean
+  // A small picture in front of the label (not shown while the button is working).
+  icon?: ReactNode
 }
 
 // Primary is the one main next action on a screen; the rest step down in weight so there's never
 // more than one obvious thing to press. Min height keeps every button comfortably touchable on a
 // counter tablet.
+//
+// Accent (orange, dark text) is for the one button a customer must find on a page that is not a
+// plain Continue: Calculate price in the price check. Do not use it for anything else.
 const containerClass: Record<Variant, string> = {
   primary: 'bg-ocean active:bg-green-dark',
+  accent: 'bg-orange active:bg-orange-dark',
   secondary: 'bg-white border border-line active:bg-cream',
   neutral: 'bg-cream border border-line active:bg-line',
   destructive: 'bg-white border border-error active:bg-error-bg',
@@ -24,6 +31,7 @@ const containerClass: Record<Variant, string> = {
 // While a button is working it keeps its pressed colour, so it reads as "tapped, please wait".
 const busyClass: Record<Variant, string> = {
   primary: 'bg-green-dark',
+  accent: 'bg-orange-dark',
   secondary: 'bg-cream border border-line',
   neutral: 'bg-line border border-line',
   destructive: 'bg-error-bg border border-error',
@@ -31,6 +39,7 @@ const busyClass: Record<Variant, string> = {
 
 const labelClass: Record<Variant, string> = {
   primary: 'text-white',
+  accent: 'text-ink',
   secondary: 'text-ink',
   neutral: 'text-ink',
   destructive: 'text-error',
@@ -46,7 +55,7 @@ const labelSizeClass: Record<Size, string> = {
   lg: 'text-lg font-semibold',
 }
 
-export function Button({ label, variant = 'primary', size = 'md', loading, disabled, accessibilityLabel, ...rest }: Props) {
+export function Button({ label, variant = 'primary', size = 'md', loading, disabled, icon, accessibilityLabel, ...rest }: Props) {
   const inactive = disabled || loading
   const base = `${sizeClass[size]} flex-row items-center justify-center gap-2.5 rounded-[10px]`
   // Disabled uses a solid, deliberately muted fill rather than a translucent variant color — reads
@@ -62,7 +71,7 @@ export function Button({ label, variant = 'primary', size = 'md', loading, disab
       {...rest}
     >
       {/* The spinner sits beside the label, so the button still says what it is doing. */}
-      {loading ? <ActivityIndicator size="small" color={variant === 'primary' ? '#ffffff' : '#0B4F82'} /> : null}
+      {loading ? <ActivityIndicator size="small" color={variant === 'primary' ? '#ffffff' : variant === 'accent' ? '#0F1E33' : '#0B4F82'} /> : (icon ?? null)}
       <Text className={`flex-shrink text-center ${labelSizeClass[size]} ${disabled && !loading ? 'text-white' : labelClass[variant]}`}>{label}</Text>
     </Pressable>
   )
