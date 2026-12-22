@@ -5,7 +5,10 @@ import type { Lang } from './i18n'
 
 const point = (lang: Lang) => (lang === 'da' ? ',' : '.')
 
-/** A price in DKK without the currency: whole kroner as "145", kroner and øre as "82,50". */
+/**
+ * A price in DKK without the currency: whole kroner as "145". The price list's prices are whole
+ * kroner (the server rounds them); a price that does have øre is written as "82,50".
+ */
 export function formatPrice(amount: number, lang: Lang): string {
   if (!Number.isFinite(amount)) return ''
   const rounded = Math.round(amount * 100) / 100

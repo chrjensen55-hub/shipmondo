@@ -235,10 +235,10 @@ describe('abroad prices per location and carrier', () => {
       expect('locationRates' in payload).toBe(false)
       expect('locationAbroadRates' in payload).toBe(false)
     }
-    // The server then charges the shared list: Germany, home, 5 kg is 202,50 in every shop.
+    // The server then charges the shared list: Germany, home, 5 kg is 203 in every shop (202,50 on the sheet).
     const parsed = parseQuoteRequest(quotePayload(draftOf('GLS', 'DE')))
     if (!parsed.ok) throw new Error(`the request was refused: ${JSON.stringify(parsed.problems)}`)
-    expect(listedPriceFor(parsed.data, 5)).toEqual({ price: 202.5, area: 'abroad', maxWeight: 5, shared: true })
+    expect(listedPriceFor(parsed.data, 5)).toEqual({ price: 203, area: 'abroad', maxWeight: 5, shared: true })
   })
 })
 

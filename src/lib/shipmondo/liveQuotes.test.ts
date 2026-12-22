@@ -120,12 +120,13 @@ describe('live prices for a parcel abroad', () => {
 describe('live prices from the shared price list (app 1.14.0 and later)', () => {
   const shared = { priceList: 'shared' as const }
 
-  it('charges the shared list, the same for every shop, with øre', async () => {
+  it('charges the shared list, the same for every shop, in whole kroner', async () => {
     listProducts.mockResolvedValue([product('GLSDK_HD', 'DK')])
     post.mockResolvedValue([])
     // A location list sent along by mistake changes nothing.
     const [quote] = await getLiveQuotes(draft('DK', 1, SMALL, { ...shared, locationRates: [{ maxWeight: 1, service_point: 59, home: 79 }] }))
-    expect(quote.customerPrice).toBe(112.5)
+    // 112,50 on the sheet.
+    expect(quote.customerPrice).toBe(113)
     expect(quote.metadata.priceList).toEqual({ area: 'denmark', maxWeight: 1, shared: true })
   })
 
@@ -133,11 +134,11 @@ describe('live prices from the shared price list (app 1.14.0 and later)', () => 
     listProducts.mockResolvedValue([product('GLSDK_HD', 'DE'), product('GLSDK_EBP', 'DE')])
     post.mockResolvedValue([])
     const [home] = await getLiveQuotes(draft('DE', 5, { length: 40, width: 30, height: 20 }, shared))
-    expect(home.customerPrice).toBe(202.5)
+    expect(home.customerPrice).toBe(203)
     expect(home.metadata.priceList).toEqual({ area: 'abroad', maxWeight: 5, shared: true })
     const [business] = await getLiveQuotes(draft('DE', 5, { length: 40, width: 30, height: 20 }, { ...shared, deliveryLocation: 'business' as const }))
     expect(business.productCode).toBe('GLSDK_EBP')
-    expect(business.customerPrice).toBe(207.5)
+    expect(business.customerPrice).toBe(208)
   })
 
   it("uses the carrier's price plus the markup for a parcel the shared list has no price for", async () => {
@@ -160,9 +161,9 @@ describe('the price check with a Shipmondo account', () => {
     expect(listProducts).toHaveBeenCalledWith('DE')
     expect(result.options).toEqual([
       { carrier: 'PostNord', deliveryLocation: 'service_point', price: 170, maxWeight: 5 },
-      { carrier: 'PostNord', deliveryLocation: 'home', price: 202.5, maxWeight: 5 },
-      { carrier: 'PostNord', deliveryLocation: 'business', price: 207.5, maxWeight: 5 },
-      { carrier: 'GLS', deliveryLocation: 'home', price: 202.5, maxWeight: 5 },
+      { carrier: 'PostNord', deliveryLocation: 'home', price: 203, maxWeight: 5 },
+      { carrier: 'PostNord', deliveryLocation: 'business', price: 208, maxWeight: 5 },
+      { carrier: 'GLS', deliveryLocation: 'home', price: 203, maxWeight: 5 },
     ])
   })
 
@@ -170,10 +171,10 @@ describe('the price check with a Shipmondo account', () => {
     listProducts.mockResolvedValue([productOf(BRING, 'BRI_PP', 'DK', true), productOf(BRING, 'BRI_HDP', 'DK')])
     const result = await getPriceCheck('DK', 1)
     expect(result.options).toEqual([
-      { carrier: 'DAO', deliveryLocation: 'service_point', price: 82.5, maxWeight: 1 },
-      { carrier: 'DAO', deliveryLocation: 'home', price: 112.5, maxWeight: 1 },
-      { carrier: 'Bring', deliveryLocation: 'service_point', price: 82.5, maxWeight: 1 },
-      { carrier: 'Bring', deliveryLocation: 'home', price: 112.5, maxWeight: 1 },
+      { carrier: 'DAO', deliveryLocation: 'service_point', price: 83, maxWeight: 1 },
+      { carrier: 'DAO', deliveryLocation: 'home', price: 113, maxWeight: 1 },
+      { carrier: 'Bring', deliveryLocation: 'service_point', price: 83, maxWeight: 1 },
+      { carrier: 'Bring', deliveryLocation: 'home', price: 113, maxWeight: 1 },
     ])
   })
 

@@ -6,9 +6,13 @@ import type { DeliveryLocation } from './carrierRates'
 // `priceList: 'shared'` in each request and holds no prices of its own, so a new sheet only has to
 // be put in here: the tablets then show and charge the new prices without a new app version.
 //
-// Prices are in DKK and are what the customer pays. For Denmark and the EU they include 25 % VAT;
-// outside the EU they include the fixed customs fee of 125 kr per parcel. The prices are for
-// parcels sent from Denmark.
+// Prices are in DKK. For Denmark and the EU they include 25 % VAT; outside the EU they include the
+// fixed customs fee of 125 kr per parcel. The prices are for parcels sent from Denmark.
+//
+// The figures below are the sheet's own, with øre. The customer never pays øre (owner's rule of
+// 22 Dec 2026): the price is rounded to a whole krone where it is read (sharedPriceFor), and a
+// price that ends in 50 øre goes up: 202,50 becomes 203 and 82,50 becomes 83. Keep the sheet's
+// figures here, so this file can always be compared with the sheet.
 //
 // How the sheet's rows are used:
 // - "Service Point" is the pickup point choice, "Home" the home choice, "Business" the business
@@ -258,10 +262,14 @@ export function priceGroupFor(countryCode: string): PriceGroup {
 
 export type SharedPrice = { price: number; maxWeight: number; group: string }
 
+/** What the customer pays for a price of the sheet: whole kroner, and 50 øre goes up. */
+export const wholeKroner = (sheetPrice: number) => Math.round(sheetPrice)
+
 /**
- * The price for a parcel from Denmark to this country with this delivery choice, or undefined when
- * the list has none (the choice is not offered there, or the parcel is heavier than the list goes).
- * The parcel is charged in the lightest weight class it fits in that has a price.
+ * The price the customer pays for a parcel from Denmark to this country with this delivery choice,
+ * in whole kroner, or undefined when the list has none (the choice is not offered there, or the
+ * parcel is heavier than the list goes). The parcel is charged in the lightest weight class it
+ * fits in that has a price.
  */
 export function sharedPriceFor(originCountry: string, destinationCountry: string, location: DeliveryLocation, weightKg: number): SharedPrice | undefined {
   if (originCountry !== 'DK' || !(weightKg > 0)) return undefined
@@ -271,7 +279,7 @@ export function sharedPriceFor(originCountry: string, destinationCountry: string
   if (location === 'service_point' && group.noServicePoint?.includes(destinationCountry)) return undefined
   for (let i = 0; i < group.weights.length; i++) {
     const price = row[i]
-    if (weightKg <= group.weights[i] && typeof price === 'number') return { price, maxWeight: group.weights[i], group: group.id }
+    if (weightKg <= group.weights[i] && typeof price === 'number') return { price: wholeKroner(price), maxWeight: group.weights[i], group: group.id }
   }
   return undefined
 }

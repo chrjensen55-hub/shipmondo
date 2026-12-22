@@ -213,7 +213,9 @@ describe('POST /api/price-check', () => {
     expect(res.status).toBe(200)
     const { options } = (await res.json()).data
     expect(options.length).toBe(10)
-    expect(options[0]).toEqual({ carrier: 'DAO', deliveryLocation: 'service_point', price: 82.5, maxWeight: 1 })
+    expect(options[0]).toEqual({ carrier: 'DAO', deliveryLocation: 'service_point', price: 83, maxWeight: 1 })
+    // No price has øre.
+    expect(options.every((o: { price: number }) => Number.isInteger(o.price))).toBe(true)
   })
 
   it('shows the price the customer is then charged', async () => {
@@ -222,7 +224,7 @@ describe('POST /api/price-check', () => {
     const quoted = await quotes(post('/api/quotes', draft({ destinationCountry: 'DE', destinationPostalCode: '10115', recipient: address({ country: 'DE', postalCode: '10115', city: 'Berlin' }), parcels: [{ id: 'parcel-1', weight: 5, length: 40, width: 30, height: 20 }], priceList: 'shared' })))
     expect(quoted.status).toBe(200)
     const [quote] = (await quoted.json()).data
-    expect(option.price).toBe(202.5)
+    expect(option.price).toBe(203)
     expect(quote.customerPrice).toBe(option.price)
   })
 
