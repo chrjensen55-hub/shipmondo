@@ -14,14 +14,14 @@ type Props = ScrollViewProps & {
   footer?: ReactNode
   topEdge?: boolean
   // For a page that scrolls itself, for example to show an answer that appeared lower down.
-  scrollHandle?: RefObject<ScrollView | null>
+  scrollViewRef?: RefObject<ScrollView | null>
   children: ReactNode
 }
 
 const FIELD_MARGIN = 24
 const LABEL_ALLOWANCE = 32
 
-export function KeyboardAwareScreen({ footer, topEdge = true, scrollHandle, children, onScroll, ...scrollProps }: Props) {
+export function KeyboardAwareScreen({ footer, topEdge = true, scrollViewRef, children, onScroll, ...scrollProps }: Props) {
   const insets = useSafeAreaInsets()
   const rootRef = useRef<View>(null)
   const scrollRef = useRef<ScrollView>(null)
@@ -94,7 +94,7 @@ export function KeyboardAwareScreen({ footer, topEdge = true, scrollHandle, chil
             <ScrollView
               ref={(node) => {
                 scrollRef.current = node
-                if (scrollHandle) scrollHandle.current = node
+                if (scrollViewRef) scrollViewRef.current = node
               }}
               className="flex-1"
               keyboardShouldPersistTaps="handled"

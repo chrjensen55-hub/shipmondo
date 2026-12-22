@@ -155,7 +155,7 @@ export default function PriceCheckStep() {
       continueDisabled={!chosenOption}
       continueHint={hint}
       error={error}
-      scrollHandle={scroll}
+      scrollViewRef={scroll}
       onLayout={(e) => {
         viewHeight.current = e.nativeEvent.layout.height
       }}
