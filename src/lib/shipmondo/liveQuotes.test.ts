@@ -14,7 +14,7 @@ vi.mock('./client', () => ({
 
 // Loaded inside each test, after the stand-ins above are in place.
 const getLiveQuotes = async (input: ReturnType<typeof draft>) => (await import('./quotes')).getLiveQuotes(input)
-const getPriceCheck = async (country: string, kg: number) => (await import('./quotes')).getPriceCheck('DK', country, kg)
+const getPriceCheck = async (country: string, kg: number, changes?: Record<string, number>) => (await import('./quotes')).getPriceCheck('DK', country, kg, changes)
 
 // A product of another carrier, for the price check. `servicePoint` marks a pickup point product.
 function productOf(carrier: { code: string; name: string }, code: string, receiver: string, servicePoint = false): ShipmondoProduct {
@@ -130,7 +130,7 @@ describe('live prices from the shared price list (app 1.14.0 and later)', () => 
     expect(quote.metadata.priceList).toEqual({ area: 'denmark', maxWeight: 1, shared: true })
   })
 
-  it('charges the price of the delivery choice: home and business differ', async () => {
+  it('charges business like home, and books the business product', async () => {
     listProducts.mockResolvedValue([product('GLSDK_HD', 'DE'), product('GLSDK_EBP', 'DE')])
     post.mockResolvedValue([])
     const [home] = await getLiveQuotes(draft('DE', 5, { length: 40, width: 30, height: 20 }, shared))
@@ -138,7 +138,27 @@ describe('live prices from the shared price list (app 1.14.0 and later)', () => 
     expect(home.metadata.priceList).toEqual({ area: 'abroad', maxWeight: 5, shared: true })
     const [business] = await getLiveQuotes(draft('DE', 5, { length: 40, width: 30, height: 20 }, { ...shared, deliveryLocation: 'business' as const }))
     expect(business.productCode).toBe('GLSDK_EBP')
-    expect(business.customerPrice).toBe(208)
+    expect(business.customerPrice).toBe(203)
+  })
+
+  it("charges the shop's own price where the shop has changed one", async () => {
+    listProducts.mockResolvedValue([product('GLSDK_HD', 'DK')])
+    post.mockResolvedValue([])
+    const [changed] = await getLiveQuotes(draft('DK', 1, SMALL, { ...shared, priceChanges: { 'denmark|home|1': 99 } }))
+    expect(changed.customerPrice).toBe(99)
+    // Another weight class keeps the standard price.
+    const [standard] = await getLiveQuotes(draft('DK', 2, { length: 32, width: 25, height: 12 }, { ...shared, priceChanges: { 'denmark|home|1': 99 } }))
+    expect(standard.customerPrice).toBe(133)
+  })
+
+  it('gives no price for a pickup point outside Denmark, not even the carrier\'s own price', async () => {
+    const pickup = { ...product('GLSDK_SD', 'DE'), service_point_available: true, service_point_required: true }
+    listProducts.mockResolvedValue([pickup])
+    post.mockResolvedValue([{ carrier_code: 'gls', description: 'GLS', product_code: 'GLSDK_SD', service_codes: null, price: 60, price_before_vat: 48, currency_code: 'DKK' }])
+    expect(await getLiveQuotes(draft('DE', 1, SMALL, { ...shared, deliveryLocation: 'service_point' as const }))).toEqual([])
+    // An older app version, which does not ask for the shared list, is priced as before.
+    const [older] = await getLiveQuotes(draft('DE', 1, SMALL, { deliveryLocation: 'service_point' as const }))
+    expect(older.customerPrice).toBe(214)
   })
 
   it("uses the carrier's price plus the markup for a parcel the shared list has no price for", async () => {
@@ -155,16 +175,18 @@ describe('live prices from the shared price list (app 1.14.0 and later)', () => 
 describe('the price check with a Shipmondo account', () => {
   it('lists only the carriers and delivery choices that have a product for the country', async () => {
     // Germany: PostNord has a pickup point, a home and a business product, GLS only home. Bring
-    // and dao have nothing there.
+    // and dao have nothing there. The pickup point is not sold outside Denmark.
     listProducts.mockResolvedValue([productOf(POSTNORD, 'PDK_MC', 'DE', true), productOf(POSTNORD, 'PDK_MH', 'DE'), productOf(POSTNORD, 'PDK_BP', 'DE'), productOf(GLS, 'GLSDK_HD', 'DE')])
     const result = await getPriceCheck('DE', 5)
     expect(listProducts).toHaveBeenCalledWith('DE')
     expect(result.options).toEqual([
-      { carrier: 'PostNord', deliveryLocation: 'service_point', price: 170, maxWeight: 5 },
       { carrier: 'PostNord', deliveryLocation: 'home', price: 203, maxWeight: 5 },
-      { carrier: 'PostNord', deliveryLocation: 'business', price: 208, maxWeight: 5 },
+      { carrier: 'PostNord', deliveryLocation: 'business', price: 203, maxWeight: 5 },
       { carrier: 'GLS', deliveryLocation: 'home', price: 203, maxWeight: 5 },
     ])
+    // With the shop's own price for that weight class.
+    const own = await getPriceCheck('DE', 5, { 'benelux_poland_germany_france|home|5': 189 })
+    expect(own.options.map((o) => o.price)).toEqual([189, 189, 189])
   })
 
   it('offers dao inside Denmark although Shipmondo does not list its drop-off products', async () => {
@@ -183,13 +205,15 @@ describe('the price check with a Shipmondo account', () => {
     listProducts.mockResolvedValue(products)
     post.mockResolvedValue([])
     const { options } = await getPriceCheck('NO', 2)
-    expect(options.map((o) => `${o.carrier} ${o.deliveryLocation} ${o.price}`)).toEqual(['PostNord home 465', 'GLS service_point 411'])
+    expect(options.map((o) => `${o.carrier} ${o.deliveryLocation} ${o.price}`)).toEqual(['PostNord home 465'])
     for (const option of options) {
       const [quote] = await getLiveQuotes(draft('NO', 2, { length: 32, width: 25, height: 12 }, { carrierName: option.carrier, deliveryLocation: option.deliveryLocation, priceList: 'shared' as const }))
       expect(quote.customerPrice).toBe(option.price)
     }
-    // And a choice that was not offered gets no price there either.
+    // And a choice that was not offered gets no price there either: GLS has no home product to
+    // Norway, and its pickup point product is not sold outside Denmark.
     expect(await getLiveQuotes(draft('NO', 2, { length: 32, width: 25, height: 12 }, { carrierName: 'GLS', deliveryLocation: 'home' as const, priceList: 'shared' as const }))).toEqual([])
+    expect(await getLiveQuotes(draft('NO', 2, { length: 32, width: 25, height: 12 }, { carrierName: 'GLS', deliveryLocation: 'service_point' as const, priceList: 'shared' as const }))).toEqual([])
   })
 
   it('says that no carrier delivers when Shipmondo has no product for the country', async () => {

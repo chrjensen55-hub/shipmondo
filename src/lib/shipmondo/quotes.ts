@@ -4,6 +4,7 @@ import { listProducts } from './products'
 import { calculateCustomerPrice, totalChargeableWeight, type PricingRule } from '@/lib/shipping'
 import { listedPriceFor, priceListNote } from '@/lib/carrierRates'
 import { priceCheckResult, type PriceCheckResult } from '@/lib/priceCheck'
+import { pickupPointNotSold, type PriceChanges } from '@/lib/priceList'
 import type { DeliveryLocation, ShipmentDraft, ShippingQuote } from '@/lib/types'
 import type { ShipmondoProduct } from './types'
 
@@ -174,7 +175,7 @@ const carrierCodesOf = (products: ShipmondoProduct[]) => [...new Set(products.ma
  * price for it and the carrier has a product for it on this route, by the same product rules the
  * quote below uses, so a choice shown here is not refused two steps later for lack of a product.
  */
-export async function getPriceCheck(originCountry: string, destinationCountry: string, weightKg: number): Promise<PriceCheckResult> {
+export async function getPriceCheck(originCountry: string, destinationCountry: string, weightKg: number, changes?: PriceChanges): Promise<PriceCheckResult> {
   const products = await routeProducts(originCountry, destinationCountry)
   const carrierCodes = carrierCodesOf(products)
   const noQuotes = new Set<string>()
@@ -183,10 +184,14 @@ export async function getPriceCheck(originCountry: string, destinationCountry: s
       const product = pickProductForCarrier(products, code, noQuotes, location, originCountry)
       return product !== undefined && matchesCarrierName(product.carrier.name, carrier)
     }),
+    changes,
   )
 }
 
-export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' | 'originPostalCode' | 'destinationCountry' | 'destinationPostalCode' | 'parcels' | 'sender' | 'recipient' | 'carrierName' | 'deliveryLocation' | 'locationRates' | 'locationAbroadRates' | 'priceList' | 'ownAgreement'>): Promise<ShippingQuote[]> {
+export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' | 'originPostalCode' | 'destinationCountry' | 'destinationPostalCode' | 'parcels' | 'sender' | 'recipient' | 'carrierName' | 'deliveryLocation' | 'locationRates' | 'locationAbroadRates' | 'priceList' | 'priceChanges' | 'ownAgreement'>): Promise<ShippingQuote[]> {
+  // With the shared price list no carrier is sold with a pickup point outside Denmark (owner's
+  // rule of 22 Dec 2026). Such a request gets no price at all, never the carrier's own price.
+  if (pickupPointNotSold(draft)) return []
   const [products, rawQuotes] = await Promise.all([
     routeProducts(draft.originCountry, draft.destinationCountry),
     fetchRealQuotes(draft).catch(() => [] as RawQuote[]),

@@ -228,6 +228,30 @@ describe('POST /api/price-check', () => {
     expect(quote.customerPrice).toBe(option.price)
   })
 
+  it('shows no pickup point outside Denmark, and the same price for home and business', async () => {
+    const res = await priceCheck(post('/api/price-check', { destinationCountry: 'SE', weight: 1 }))
+    const { options } = (await res.json()).data
+    expect(options.some((o: { deliveryLocation: string }) => o.deliveryLocation === 'service_point')).toBe(false)
+    expect([...new Set(options.map((o: { price: number }) => o.price))]).toEqual([238])
+    // A price request for a pickup point abroad gets no price.
+    const quoted = await quotes(post('/api/quotes', draft({ destinationCountry: 'SE', destinationPostalCode: '11120', deliveryLocation: 'service_point', recipient: address({ country: 'SE', postalCode: '11120', city: 'Stockholm' }), priceList: 'shared' })))
+    expect((await quoted.json()).data).toEqual([])
+  })
+
+  it("uses the prices the shop has changed, in the price check and in the price", async () => {
+    const priceChanges = { 'denmark|home|1': 99 }
+    const res = await priceCheck(post('/api/price-check', { destinationCountry: 'DK', weight: 1, priceChanges }))
+    const { options } = (await res.json()).data
+    expect(options.find((o: { carrier: string; deliveryLocation: string }) => o.carrier === 'GLS' && o.deliveryLocation === 'home').price).toBe(99)
+    expect(options.find((o: { carrier: string; deliveryLocation: string }) => o.carrier === 'GLS' && o.deliveryLocation === 'service_point').price).toBe(83)
+    const quoted = await quotes(post('/api/quotes', draft({ priceList: 'shared', priceChanges })))
+    expect((await quoted.json()).data[0].customerPrice).toBe(99)
+    // A price with øre is refused, with the reason.
+    const refused = await quotes(post('/api/quotes', draft({ priceList: 'shared', priceChanges: { 'denmark|home|1': 99.5 } })))
+    expect(refused.status).toBe(400)
+    expect((await refused.json()).error.message).toContain('own prices')
+  })
+
   it('says why when the price list has no price for the weight', async () => {
     const res = await priceCheck(post('/api/price-check', { destinationCountry: 'US', weight: 25 }))
     expect(res.status).toBe(200)
@@ -248,5 +272,17 @@ describe('POST /api/price-check', () => {
     const res = await priceCheck(post('/api/price-check', { destinationCountry: 'DE', weight: 5 }))
     expect(res.status).toBe(503)
     expect((await res.json()).error.code).toBe('SHIPMONDO_NOT_CONFIGURED')
+  })
+})
+
+describe('GET /api/price-list', () => {
+  it('gives the standard price list for the location screen', async () => {
+    const { GET } = await import('@/app/api/price-list/route')
+    const res = await GET(new Request('http://localhost/api/price-list'))
+    expect(res.status).toBe(200)
+    const { sections } = (await res.json()).data
+    expect(sections[0].id).toBe('denmark')
+    expect(sections[0].prices.home[0]).toBe(113)
+    expect(sections.length).toBe(17)
   })
 })

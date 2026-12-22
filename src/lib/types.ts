@@ -17,8 +17,9 @@ export type ShippingQuote = { id: string; carrier: string; serviceName: string; 
 // See src/lib/carrierRates.ts's priceListMatch.
 // `ownAgreement` is the location's choice for that carrier: true books on the shop's own carrier
 // agreement, false on Shipmondo's. Missing means no choice was made (see src/lib/agreements.ts).
-// `priceList: 'shared'` (app 1.14.0 and later) asks for the one price list every shop uses instead;
-// such a request sends no location lists. See listedPriceFor in src/lib/carrierRates.ts.
+// `priceList: 'shared'` (app 1.14.0 and later) asks for the price list every shop starts with
+// instead; such a request sends no location lists, only `priceChanges`: the prices the shop has
+// changed on its tablet. See listedPriceFor in src/lib/carrierRates.ts.
 export type LocationRateBracket = { maxWeight: number; service_point: number | null; home: number }
 export type LocationAbroadRateBracket = { maxWeight: number; prices: { europe1: number; europe2: number; norway_switzerland_liechtenstein: number; rest_of_world: number; faroe_islands: number; greenland: number } }
-export type ShipmentDraft = { originCountry: string; originPostalCode: string; destinationCountry: string; destinationPostalCode: string; carrierName?: string; deliveryLocation: DeliveryLocation; sender: Address; recipient: Address; parcels: Parcel[]; contentsType: 'DOCUMENTS' | 'GOODS'; items: ShipmentItem[]; exportReason?: string; selectedQuoteId?: string; locationRates?: LocationRateBracket[]; locationAbroadRates?: LocationAbroadRateBracket[]; priceList?: 'shared'; ownAgreement?: boolean }
+export type ShipmentDraft = { originCountry: string; originPostalCode: string; destinationCountry: string; destinationPostalCode: string; carrierName?: string; deliveryLocation: DeliveryLocation; sender: Address; recipient: Address; parcels: Parcel[]; contentsType: 'DOCUMENTS' | 'GOODS'; items: ShipmentItem[]; exportReason?: string; selectedQuoteId?: string; locationRates?: LocationRateBracket[]; locationAbroadRates?: LocationAbroadRateBracket[]; priceList?: 'shared'; priceChanges?: Record<string, number>; ownAgreement?: boolean }

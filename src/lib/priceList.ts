@@ -14,11 +14,14 @@ import type { DeliveryLocation } from './carrierRates'
 // price that ends in 50 øre goes up: 202,50 becomes 203 and 82,50 becomes 83. Keep the sheet's
 // figures here, so this file can always be compared with the sheet.
 //
-// How the sheet's rows are used:
-// - "Service Point" is the pickup point choice, "Home" the home choice, "Business" the business
-//   choice. The "Parcel Locker" rows have the same prices as the Service Point rows and never go
-//   to a higher weight, so they are not used. The return rows are not used: the app does not
-//   sell returns.
+// How the sheet's rows are used (owner's rules of 22 Dec 2026):
+// - "Service Point" is the pickup point choice, "Home" the home choice. The "Parcel Locker" rows
+//   have the same prices as the Service Point rows and never go to a higher weight, so they are
+//   not used. The return rows are not used: the app does not sell returns.
+// - Business costs the same as home, for now (BUSINESS_COSTS_AS_HOME). The sheet's "Business"
+//   rows are kept below, unused, for the day that changes.
+// - Outside Denmark no carrier is sold with a pickup point, for now (PICKUP_POINT_ONLY_IN_DENMARK).
+//   The sheet's "Service Point" rows of other countries are kept below, unused, for the same reason.
 // - The Faroe Islands and Greenland have "Fly" rows (by air) and "Economy" rows (by ship), Iceland
 //   only "Fly" rows. The app books PostNord's Home and Parcel products, which go by air; the
 //   Economy products (by ship) are other products, which the app does not sell. So the Fly rows
@@ -26,6 +29,10 @@ import type { DeliveryLocation } from './carrierRates'
 // - "–" on the sheet is null here: no price for that weight.
 // - The sheet prices Northern Ireland like Ireland. The app only knows the country (United
 //   Kingdom), so Northern Ireland is priced like the rest of the United Kingdom.
+//
+// This list is the standard for every shop. A shop can change any price of it on its tablet
+// (Admin → Settings → Location). Its changes are kept on the tablet and sent along with each
+// request as `priceChanges`; a price the shop has not changed follows this file.
 //
 // Change the prices only from a new sheet. priceList.test.ts checks this file against figures
 // read from the sheet, and against the weight classes the tablet app shows (mobile/src/lib/priceClasses.ts).
@@ -260,41 +267,124 @@ export function priceGroupFor(countryCode: string): PriceGroup {
   return GROUP_BY_COUNTRY[countryCode] ?? REST_OF_WORLD
 }
 
-export type SharedPrice = { price: number; maxWeight: number; group: string }
+// The owner's rules of 22 Dec 2026 on top of the sheet, both "for now".
+export const BUSINESS_COSTS_AS_HOME = true
+export const PICKUP_POINT_ONLY_IN_DENMARK = true
+
+// The two price columns a shop sees and can change: a pickup point, and an address (home and
+// business, which cost the same).
+export type PriceColumn = 'service_point' | 'home' | 'business'
+
+/** The row of the sheet a delivery choice is priced from. */
+function columnFor(location: DeliveryLocation): PriceColumn {
+  return location === 'business' && BUSINESS_COSTS_AS_HOME ? 'home' : location
+}
+
+/** Whether a delivery choice is sold to this country at all. */
+function isSold(group: PriceGroup, destinationCountry: string, location: DeliveryLocation): boolean {
+  if (location !== 'service_point') return true
+  if (PICKUP_POINT_ONLY_IN_DENMARK && destinationCountry !== 'DK') return false
+  return !group.noServicePoint?.includes(destinationCountry)
+}
+
+/**
+ * True for a request with the shared price list that asks for a pickup point outside Denmark.
+ * Such a request gets no price at all, never the carrier's own price with a markup.
+ */
+export function pickupPointNotSold(request: { originCountry: string; destinationCountry: string; deliveryLocation: DeliveryLocation; priceList?: 'shared' }): boolean {
+  return PICKUP_POINT_ONLY_IN_DENMARK && request.priceList === 'shared' && request.deliveryLocation === 'service_point' && request.destinationCountry !== 'DK'
+}
+
+// The weight classes shown to the customer and to the shop: the sheet's columns without 0.25 kg
+// and 3 kg, which cost the same as 0.5 kg and 5 kg in every row (priceList.test.ts checks that).
+// The tablet app has the same classes in mobile/src/lib/carrierRates.ts.
+const HIDDEN_COLUMNS = [0.25, 3]
+export function shownWeights(group: PriceGroup): number[] {
+  return group.weights.filter((kg) => !HIDDEN_COLUMNS.includes(kg))
+}
+/** The shown weight class a column of the sheet belongs to. */
+const shownClassOf = (group: PriceGroup, columnKg: number) => shownWeights(group).find((kg) => kg >= columnKg) ?? columnKg
 
 /** What the customer pays for a price of the sheet: whole kroner, and 50 øre goes up. */
 export const wholeKroner = (sheetPrice: number) => Math.round(sheetPrice)
 
+// A shop's own prices: the prices it has changed, by cell. A cell is a section of the list, a
+// price column and a shown weight class, for example "denmark|home|2" or "sweden|home|0.5".
+export type PriceChanges = Record<string, number>
+export const priceCell = (groupId: string, column: PriceColumn, shownKg: number) => `${groupId}|${column}|${shownKg}`
+
+export type SharedPrice = { price: number; maxWeight: number; group: string; changed?: true }
+
 /**
  * The price the customer pays for a parcel from Denmark to this country with this delivery choice,
- * in whole kroner, or undefined when the list has none (the choice is not offered there, or the
+ * in whole kroner, or undefined when the list has none (the choice is not sold there, or the
  * parcel is heavier than the list goes). The parcel is charged in the lightest weight class it
- * fits in that has a price.
+ * fits in that has a price. `changes` are the prices the shop has changed on its tablet: a changed
+ * price is used instead of the standard one. `maxWeight` is the shown weight class of the price.
  */
-export function sharedPriceFor(originCountry: string, destinationCountry: string, location: DeliveryLocation, weightKg: number): SharedPrice | undefined {
+export function sharedPriceFor(originCountry: string, destinationCountry: string, location: DeliveryLocation, weightKg: number, changes?: PriceChanges): SharedPrice | undefined {
   if (originCountry !== 'DK' || !(weightKg > 0)) return undefined
   const group = priceGroupFor(destinationCountry)
-  const row = group.prices[location]
+  if (!isSold(group, destinationCountry, location)) return undefined
+  const column = columnFor(location)
+  const row = group.prices[column]
   if (!row) return undefined
-  if (location === 'service_point' && group.noServicePoint?.includes(destinationCountry)) return undefined
   for (let i = 0; i < group.weights.length; i++) {
     const price = row[i]
-    if (weightKg <= group.weights[i] && typeof price === 'number') return { price: wholeKroner(price), maxWeight: group.weights[i], group: group.id }
+    if (weightKg <= group.weights[i] && typeof price === 'number') {
+      const maxWeight = shownClassOf(group, group.weights[i])
+      const own = changes?.[priceCell(group.id, column, maxWeight)]
+      // Only a whole, positive number counts as a shop's own price.
+      if (typeof own === 'number' && Number.isInteger(own) && own > 0) return { price: own, maxWeight, group: group.id, changed: true }
+      return { price: wholeKroner(price), maxWeight, group: group.id }
+    }
   }
   return undefined
 }
 
-/** The heaviest parcel the list has a price for to this country, with any delivery choice. */
+/** The heaviest parcel the list has a price for to this country, with any delivery choice that is sold there. */
 export function heaviestSharedWeight(originCountry: string, destinationCountry: string): number | undefined {
   if (originCountry !== 'DK') return undefined
   const group = priceGroupFor(destinationCountry)
   let heaviest: number | undefined
   for (const location of ['service_point', 'home', 'business'] as const) {
-    const row = group.prices[location]
-    if (!row || (location === 'service_point' && group.noServicePoint?.includes(destinationCountry))) continue
+    const row = group.prices[columnFor(location)]
+    if (!row || !isSold(group, destinationCountry, location)) continue
     row.forEach((price, i) => {
       if (typeof price === 'number' && (heaviest === undefined || group.weights[i] > heaviest)) heaviest = group.weights[i]
     })
   }
   return heaviest
+}
+
+// The standard price list as the tablet's location screen shows it: one section per country group,
+// with the weight classes and the standard price of each cell a shop can change. null = no price
+// (not sold at that weight). Only the columns in use are sent: a pickup point in Denmark only, and
+// "home" for home and business.
+export type PriceListSection = {
+  id: string
+  heading: string
+  countries: readonly string[]
+  weights: number[]
+  prices: Partial<Record<PriceColumn, (number | null)[]>>
+}
+
+export function priceListSections(): PriceListSection[] {
+  return PRICE_GROUPS.map((group) => {
+    const weights = shownWeights(group)
+    // A country of the section where every choice of the section is sold.
+    const sample = group.countries.find((code) => !group.noServicePoint?.includes(code)) ?? ''
+    const prices: PriceListSection['prices'] = {}
+    for (const column of ['service_point', 'home', 'business'] as const) {
+      if (column === 'business' && BUSINESS_COSTS_AS_HOME) continue
+      const row = group.prices[column]
+      if (!row || (column === 'service_point' && !isSold(group, sample || 'XX', 'service_point'))) continue
+      // The standard price of a shown class is the price of its own column on the sheet.
+      prices[column] = weights.map((kg) => {
+        const price = row[group.weights.indexOf(kg)]
+        return typeof price === 'number' ? wholeKroner(price) : null
+      })
+    }
+    return { id: group.id, heading: group.heading, countries: group.countries, weights, prices }
+  })
 }

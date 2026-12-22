@@ -1,4 +1,5 @@
 import { listedPriceFor, priceListNote } from './carrierRates'
+import { pickupPointNotSold } from './priceList'
 import type { Parcel, ShipmentDraft, ShippingQuote } from './types'
 export const volumetricWeight = (p: Pick<Parcel, 'length'|'width'|'height'>, divisor = 5000) => p.length * p.width * p.height / divisor
 export const chargeableWeight = (p: Parcel, divisor = 5000) => Math.max(p.weight, volumetricWeight(p, divisor))
@@ -9,7 +10,9 @@ const rates=[['DAO','Home Delivery','1–2 business days',49,{percentage:25,mini
 // Sample prices for SHIPMONDO_MOCK_MODE. The customer price is the price list's own price, exactly
 // as published, for Denmark and for abroad (see priceListMatch). Only a parcel the price list has
 // no price for is priced from the sample carrier price plus the markup.
-export function mockQuotes(draft: Pick<ShipmentDraft,'originCountry'|'destinationCountry'|'parcels'|'carrierName'|'deliveryLocation'|'locationRates'|'locationAbroadRates'|'priceList'>): ShippingQuote[] {
+export function mockQuotes(draft: Pick<ShipmentDraft,'originCountry'|'destinationCountry'|'parcels'|'carrierName'|'deliveryLocation'|'locationRates'|'locationAbroadRates'|'priceList'|'priceChanges'>): ShippingQuote[] {
+  // No carrier is sold with a pickup point outside Denmark (see pickupPointNotSold).
+  if(pickupPointNotSold(draft))return[]
   const weight=totalChargeableWeight(draft.parcels)
   const intl=draft.destinationCountry!==draft.originCountry
   const pool=draft.carrierName?rates.filter((r)=>r[0]===draft.carrierName):rates

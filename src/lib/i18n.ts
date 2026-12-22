@@ -246,7 +246,8 @@ const countryNamesDa: Record<string, string> = {
 }
 
 // Listed first in the country pickers, so the usual destinations are one tap away.
-export const POPULAR_COUNTRIES = ['DK', 'SE', 'NO', 'DE', 'GB', 'NL', 'FR', 'ES', 'IT', 'PL', 'US']
+// The same list and order as the tablet app's mobile/src/lib/countryNames.ts.
+export const POPULAR_COUNTRIES = ['DK', 'SE', 'NO', 'FI', 'IS', 'FO', 'GL', 'DE', 'FR', 'ES', 'IT', 'NL', 'BE', 'GB', 'PL', 'AT', 'CH', 'US', 'CA']
 export function countryName(code: string, fallbackName: string, lang: Lang): string {
   return lang === 'da' ? (countryNamesDa[code] ?? fallbackName) : fallbackName
 }

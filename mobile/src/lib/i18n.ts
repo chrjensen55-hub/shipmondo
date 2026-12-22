@@ -185,6 +185,10 @@ const da = {
   priceCheckHeaviest: 'Den tungeste pakke på prislisten er {kg} kg.',
   priceCheckNoCarrier: 'Ingen af fragtfirmaerne her leverer denne pakke til {country}.',
   priceCheckError: 'Vi kunne ikke hente priserne. Prøv igen.',
+  // The recipient step, when a pickup point was chosen and the parcel is going abroad.
+  pickupOnlyDenmark: 'Afhentningssted findes kun for pakker i Danmark. Til udlandet leverer vi til døren.',
+  pickupOnlyDenmarkHint: 'Vælg levering til døren for at fortsætte.',
+  switchToHomeDelivery: 'Skift til levering til døren',
   // Reasons shown when Continue is greyed out or the server could not go on.
   fieldMissing: 'mangler.',
   fieldTooShort: 'er for kort.',
@@ -374,6 +378,9 @@ const en: Record<keyof typeof da, string> = {
   priceCheckHeaviest: 'The heaviest parcel on the price list is {kg} kg.',
   priceCheckNoCarrier: 'None of the carriers here deliver this parcel to {country}.',
   priceCheckError: 'Could not fetch the prices. Please try again.',
+  pickupOnlyDenmark: 'A pickup point is only available for parcels inside Denmark. Abroad we deliver to the door.',
+  pickupOnlyDenmarkHint: 'Choose home delivery to continue.',
+  switchToHomeDelivery: 'Switch to home delivery',
   fieldMissing: 'is missing.',
   fieldTooShort: 'is too short.',
   fieldInvalid: 'is not valid.',

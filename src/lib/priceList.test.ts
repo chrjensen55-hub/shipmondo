@@ -5,7 +5,7 @@ import { HEAVIEST_35_KG_COUNTRIES, HEAVIEST_PICKUP_POINT_KG, boxSizeFor as appBo
 import { DELIVERY_OPTIONS } from '../../mobile/src/lib/carriers'
 import { formatKg, formatPrice, formatWeightRange } from '../../mobile/src/lib/format'
 import { boxSizeFor, listedPriceFor, priceListNote, type DeliveryLocation } from './carrierRates'
-import { NORDIC_WEIGHTS, PRICE_GROUPS, WORLD_WEIGHTS, heaviestSharedWeight, priceGroupFor, sharedPriceFor, wholeKroner } from './priceList'
+import { NORDIC_WEIGHTS, PRICE_GROUPS, WORLD_WEIGHTS, heaviestSharedWeight, priceCell, priceGroupFor, priceListSections, sharedPriceFor, shownWeights, wholeKroner } from './priceList'
 import { CARRIER_DELIVERY_CHOICES, priceCheckResult } from './priceCheck'
 import { countries, volumetricWeight } from './shipping'
 import { parsePriceCheckRequest, parseQuoteRequest } from './validation'
@@ -52,6 +52,12 @@ const SHEET: [string, DeliveryLocation, (number | null)[]][] = [
 const EU = ['AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE']
 const columnsFor = (country: string) => priceGroupFor(country).weights
 const LOCATIONS: DeliveryLocation[] = ['service_point', 'home', 'business']
+// The rows of the sheet that are in use (owner's rules of 22 Dec 2026): a pickup point only in
+// Denmark, and the home row for home and business alike. Each with a country to try it with.
+const ROWS_IN_USE = PRICE_GROUPS.flatMap((group) => {
+  const country = group.countries[0] ?? 'AU'
+  return (group.id === 'denmark' ? (['service_point', 'home'] as const) : (['home'] as const)).map((column) => ({ group, country, column, row: group.prices[column] as readonly (number | null)[] }))
+})
 
 describe('the price list is the sheet', () => {
   it('has every price of the sheet rows, column by column', () => {
@@ -123,32 +129,40 @@ describe('the price of a parcel', () => {
     expect(wholeKroner(82.5)).toBe(83)
     expect(wholeKroner(2147.5)).toBe(2148)
     expect(wholeKroner(145)).toBe(145)
-    // Every price a customer can be charged, for every country group, delivery choice and column.
+    // Every price a customer can be charged: every row in use, column by column.
     let withOere = 0
-    for (const group of PRICE_GROUPS) {
-      const country = group.countries.find((code) => !group.noServicePoint?.includes(code)) ?? 'AU'
-      for (const location of LOCATIONS) {
-        const row = group.prices[location]
-        if (!row) continue
-        group.weights.forEach((column, i) => {
-          const onSheet = row[i]
-          if (onSheet === null) return
-          // The sheet only has whole kroner and 50 øre.
-          expect([group.id, location, column, (onSheet * 2) % 1]).toEqual([group.id, location, column, 0])
-          if (onSheet % 1 !== 0) withOere += 1
-          const charged = sharedPriceFor('DK', country, location, column)?.price
-          expect([group.id, location, column, charged]).toEqual([group.id, location, column, Number.isInteger(onSheet) ? onSheet : onSheet + 0.5])
-          expect(Number.isInteger(charged)).toBe(true)
-        })
-      }
+    for (const { group, country, column, row } of ROWS_IN_USE) {
+      group.weights.forEach((kg, i) => {
+        const onSheet = row[i]
+        if (onSheet === null) return
+        // The sheet only has whole kroner and 50 øre.
+        expect([group.id, column, kg, (onSheet * 2) % 1]).toEqual([group.id, column, kg, 0])
+        if (onSheet % 1 !== 0) withOere += 1
+        const charged = sharedPriceFor('DK', country, column, kg)?.price
+        expect([group.id, column, kg, charged]).toEqual([group.id, column, kg, Number.isInteger(onSheet) ? onSheet : onSheet + 0.5])
+        expect(Number.isInteger(charged)).toBe(true)
+      })
     }
     // The sheet does have prices with øre, so the rounding is really used.
-    expect(withOere).toBeGreaterThan(100)
+    expect(withOere).toBeGreaterThan(40)
   })
 
-  it('has a price of its own for a pickup point, a home address and a business address', () => {
-    expect(LOCATIONS.map((location) => sharedPriceFor('DK', 'DK', location, 10)?.price)).toEqual([195, 220, 175])
-    expect(LOCATIONS.map((location) => sharedPriceFor('DK', 'SE', location, 1)?.price)).toEqual([160, 238, 193])
+  it('charges business like home, for now (the sheet has other business prices)', () => {
+    expect(LOCATIONS.map((location) => sharedPriceFor('DK', 'DK', location, 10)?.price)).toEqual([195, 220, 220])
+    expect(LOCATIONS.map((location) => sharedPriceFor('DK', 'DK', location, 1)?.price)).toEqual([83, 113, 113])
+    expect(sharedPriceFor('DK', 'DE', 'business', 5)?.price).toBe(203)
+    expect(sharedPriceFor('DK', 'US', 'business', 20)?.price).toBe(1731)
+    // Home stops at 20 kg to Cyprus, so business does too (the sheet's business row goes on to 31,5 kg).
+    expect(sharedPriceFor('DK', 'CY', 'business', 20)?.price).toBe(1650)
+    expect(sharedPriceFor('DK', 'CY', 'business', 25)).toBeUndefined()
+  })
+
+  it('sells a pickup point in Denmark only, for now (the sheet has pickup point prices for other countries)', () => {
+    expect(sharedPriceFor('DK', 'DK', 'service_point', 5)?.price).toBe(145)
+    for (const country of ['SE', 'NO', 'FI', 'DE', 'FR', 'NL', 'ES', 'AT', 'GB', 'US', 'GL', 'JP', 'AU']) {
+      expect([country, sharedPriceFor('DK', country, 'service_point', 1)]).toEqual([country, undefined])
+      expect(sharedPriceFor('DK', country, 'home', 1)).toBeDefined()
+    }
   })
 
   it('has no price where the sheet has none', () => {
@@ -158,16 +172,6 @@ describe('the price of a parcel', () => {
     expect(sharedPriceFor('DK', 'DE', 'home', 32)).toBeUndefined()
     expect(sharedPriceFor('DK', 'US', 'home', 21)).toBeUndefined()
     expect(sharedPriceFor('DK', 'CY', 'home', 25)).toBeUndefined()
-    expect(sharedPriceFor('DK', 'CY', 'business', 25)?.price).toBe(2148)
-    // No pickup point row for the country.
-    for (const country of ['GB', 'CH', 'GR', 'CY', 'IS', 'FO', 'GL', 'TR', 'US', 'JP', 'AU']) expect(sharedPriceFor('DK', country, 'service_point', 1)).toBeUndefined()
-    // Footnote 2: no pickup point in Bulgaria, Croatia, Romania and Monaco.
-    for (const country of ['BG', 'HR', 'RO', 'MC']) {
-      expect(sharedPriceFor('DK', country, 'service_point', 1)).toBeUndefined()
-      expect(sharedPriceFor('DK', country, 'home', 1)).toBeDefined()
-    }
-    expect(sharedPriceFor('DK', 'FR', 'service_point', 1)?.price).toBe(170)
-    expect(sharedPriceFor('DK', 'ES', 'service_point', 1)?.price).toBe(363)
     // No weight.
     expect(sharedPriceFor('DK', 'DK', 'home', 0)).toBeUndefined()
   })
@@ -185,7 +189,7 @@ describe('the price of a parcel', () => {
   it('knows the heaviest parcel it has a price for to a country', () => {
     expect(heaviestSharedWeight('DK', 'DK')).toBe(35)
     expect(heaviestSharedWeight('DK', 'DE')).toBe(31.5)
-    expect(heaviestSharedWeight('DK', 'CY')).toBe(31.5)
+    expect(heaviestSharedWeight('DK', 'CY')).toBe(20)
     expect(heaviestSharedWeight('DK', 'US')).toBe(20)
     expect(heaviestSharedWeight('DK', 'AU')).toBe(20)
     expect(heaviestSharedWeight('SE', 'DK')).toBeUndefined()
@@ -198,8 +202,10 @@ describe('which price list a request is priced from', () => {
 
   it('uses the shared list when the request asks for it, whatever location list comes along', () => {
     expect(listedPriceFor({ ...route, priceList: 'shared', locationRates: lyngby }, 1)).toEqual({ price: 83, area: 'denmark', maxWeight: 1, shared: true })
-    expect(listedPriceFor({ ...route, destinationCountry: 'DE', priceList: 'shared' }, 5)).toEqual({ price: 170, area: 'abroad', maxWeight: 5, shared: true })
-    expect(listedPriceFor({ ...route, destinationCountry: 'US', priceList: 'shared' }, 5)).toBeUndefined()
+    expect(listedPriceFor({ ...route, destinationCountry: 'DE', deliveryLocation: 'home', priceList: 'shared' }, 5)).toEqual({ price: 203, area: 'abroad', maxWeight: 5, shared: true })
+    // A pickup point outside Denmark, and a parcel heavier than the list goes: no list price.
+    expect(listedPriceFor({ ...route, destinationCountry: 'DE', priceList: 'shared' }, 5)).toBeUndefined()
+    expect(listedPriceFor({ ...route, destinationCountry: 'US', deliveryLocation: 'home', priceList: 'shared' }, 25)).toBeUndefined()
   })
 
   it("keeps pricing older app versions from the location's own list", () => {
@@ -209,7 +215,7 @@ describe('which price list a request is priced from', () => {
 
   it('tells the review step that the price is from the shared list', () => {
     expect(priceListNote(listedPriceFor({ ...route, priceList: 'shared' }, 1))).toEqual({ priceList: { area: 'denmark', maxWeight: 1, shared: true } })
-    expect(priceListNote(listedPriceFor({ ...route, destinationCountry: 'US', priceList: 'shared' }, 1))).toEqual({ offPriceList: true })
+    expect(priceListNote(listedPriceFor({ ...route, destinationCountry: 'US', deliveryLocation: 'home', priceList: 'shared' }, 25))).toEqual({ offPriceList: true })
   })
 
   it('accepts a request for the shared list and refuses a list it does not know', () => {
@@ -240,19 +246,20 @@ describe('the weight classes the tablet app shows', () => {
   it('leave out only columns that cost the same as the next class in every row', () => {
     // The app shows 0.5 and 5 kg, not 0.25 and 3 kg. Whatever the customer chooses instead of a
     // column of the sheet must cost what that column costs.
-    for (const group of PRICE_GROUPS) {
-      // A country of the section that has every delivery choice of the section.
-      const country = group.countries.find((code) => !group.noServicePoint?.includes(code)) ?? 'AU'
+    for (const { group, country, column, row } of ROWS_IN_USE) {
       const classes = weightClasses(country)
-      for (const location of LOCATIONS) {
-        const row = group.prices[location]
-        if (!row) continue
-        group.weights.forEach((column, i) => {
-          if (row[i] === null) return
-          const chosen = classes.find((kg) => kg >= column)
-          expect([group.id, location, column, chosen === undefined ? undefined : sharedPriceFor('DK', country, location, chosen)?.price]).toEqual([group.id, location, column, wholeKroner(row[i] as number)])
-        })
-      }
+      group.weights.forEach((kg, i) => {
+        if (row[i] === null) return
+        const chosen = classes.find((shown) => shown >= kg)
+        expect([group.id, column, kg, chosen === undefined ? undefined : sharedPriceFor('DK', country, column, chosen)?.price]).toEqual([group.id, column, kg, wholeKroner(row[i] as number)])
+      })
+    }
+  })
+
+  it('are the classes the server shows a shop for each country group', () => {
+    for (const group of PRICE_GROUPS) {
+      const country = group.countries[0] ?? 'AU'
+      expect([group.id, shownWeights(group)]).toEqual([group.id, weightClasses(country)])
     }
   })
 
@@ -302,18 +309,19 @@ describe('the price check', () => {
       { carrier: 'Bring', deliveryLocation: 'home', price: 113, maxWeight: 1 },
       { carrier: 'PostNord', deliveryLocation: 'service_point', price: 83, maxWeight: 1 },
       { carrier: 'PostNord', deliveryLocation: 'home', price: 113, maxWeight: 1 },
-      { carrier: 'PostNord', deliveryLocation: 'business', price: 108, maxWeight: 1 },
+      { carrier: 'PostNord', deliveryLocation: 'business', price: 113, maxWeight: 1 },
       { carrier: 'GLS', deliveryLocation: 'service_point', price: 83, maxWeight: 1 },
       { carrier: 'GLS', deliveryLocation: 'home', price: 113, maxWeight: 1 },
-      { carrier: 'GLS', deliveryLocation: 'business', price: 108, maxWeight: 1 },
+      { carrier: 'GLS', deliveryLocation: 'business', price: 113, maxWeight: 1 },
     ])
   })
 
   it('leaves out a delivery choice the price list has no price for', () => {
     // 25 kg inside Denmark: no pickup point price.
-    expect(priceCheckResult('DK', 'DK', 25, everyone).options.map((o) => `${o.carrier} ${o.deliveryLocation} ${o.price}`)).toEqual(['DAO home 310', 'Bring home 310', 'PostNord home 310', 'PostNord business 285', 'GLS home 310', 'GLS business 285'])
-    // The United Kingdom has no pickup point row.
-    expect(priceCheckResult('DK', 'GB', 2, everyone).options.every((o) => o.deliveryLocation !== 'service_point')).toBe(true)
+    expect(priceCheckResult('DK', 'DK', 25, everyone).options.map((o) => `${o.carrier} ${o.deliveryLocation} ${o.price}`)).toEqual(['DAO home 310', 'Bring home 310', 'PostNord home 310', 'PostNord business 310', 'GLS home 310', 'GLS business 310'])
+    // Outside Denmark no pickup point is sold: home and business only, also where the sheet has a pickup point row.
+    for (const country of ['GB', 'DE', 'SE', 'NO']) expect(priceCheckResult('DK', country, 2, everyone).options.every((o) => o.deliveryLocation !== 'service_point')).toBe(true)
+    expect(priceCheckResult('DK', 'DE', 2, everyone).options.map((o) => `${o.carrier} ${o.deliveryLocation} ${o.price}`)).toEqual(['DAO home 203', 'Bring home 203', 'PostNord home 203', 'PostNord business 203', 'GLS home 203', 'GLS business 203'])
   })
 
   it('leaves out a carrier that has no product for the country', () => {
@@ -331,11 +339,95 @@ describe('the price check', () => {
 
   it('needs a country and a weight, and takes Denmark as the sender when none is given', () => {
     const ok = parsePriceCheckRequest({ destinationCountry: 'DE', weight: 5 })
-    expect(ok.ok && ok.data).toEqual({ originCountry: 'DK', destinationCountry: 'DE', weight: 5 })
+    expect(ok.ok && ok.data).toEqual({ originCountry: 'DK', destinationCountry: 'DE', weight: 5, priceChanges: undefined })
     const noWeight = parsePriceCheckRequest({ destinationCountry: 'DE' })
     expect(noWeight.ok ? [] : noWeight.problems).toEqual([{ path: 'weight', problem: 'missing' }])
     const noCountry = parsePriceCheckRequest({ weight: 5 })
     expect(noCountry.ok ? [] : noCountry.problems).toEqual([{ path: 'recipient.country', problem: 'missing' }])
+  })
+})
+
+describe("a shop's own prices", () => {
+  const DE = priceGroupFor('DE').id
+
+  it('uses a changed price instead of the standard one, for home and business alike', () => {
+    const changes = { [priceCell('denmark', 'home', 1)]: 99 }
+    expect(sharedPriceFor('DK', 'DK', 'home', 1, changes)).toEqual({ price: 99, maxWeight: 1, group: 'denmark', changed: true })
+    expect(sharedPriceFor('DK', 'DK', 'business', 1, changes)?.price).toBe(99)
+    // The pickup point price, the other weight classes and the other countries keep the standard price.
+    expect(sharedPriceFor('DK', 'DK', 'service_point', 1, changes)?.price).toBe(83)
+    expect(sharedPriceFor('DK', 'DK', 'home', 0.5, changes)?.price).toBe(113)
+    expect(sharedPriceFor('DK', 'DK', 'home', 2, changes)?.price).toBe(133)
+    expect(sharedPriceFor('DK', 'SE', 'home', 1, changes)?.price).toBe(238)
+  })
+
+  it('changes a whole shown weight class, also where the sheet has two columns for it', () => {
+    // 2 - 5 kg is the 3 kg and the 5 kg column of the sheet; 0 - 0,5 kg is 0,25 and 0,5.
+    const changes = { [priceCell(DE, 'home', 5)]: 199, [priceCell(DE, 'home', 0.5)]: 150 }
+    for (const kg of [2.1, 3, 4, 5]) expect([kg, sharedPriceFor('DK', 'DE', 'home', kg, changes)?.price]).toEqual([kg, 199])
+    for (const kg of [0.1, 0.25, 0.4, 0.5]) expect([kg, sharedPriceFor('DK', 'DE', 'home', kg, changes)?.price]).toEqual([kg, 150])
+    expect(sharedPriceFor('DK', 'DE', 'home', 2, changes)?.price).toBe(203)
+    expect(sharedPriceFor('DK', 'FR', 'home', 5, changes)?.price).toBe(199)
+    expect(sharedPriceFor('DK', 'ES', 'home', 5, changes)?.price).toBe(563)
+  })
+
+  it('ignores a change that is not a whole, positive number, and a change for a cell the list does not have', () => {
+    for (const wrong of [0, -5, 99.5, Number.NaN]) expect(sharedPriceFor('DK', 'DK', 'home', 1, { [priceCell('denmark', 'home', 1)]: wrong })?.price).toBe(113)
+    expect(sharedPriceFor('DK', 'DK', 'home', 1, { 'denmark|home|7': 50, 'nowhere|home|1': 50 })?.price).toBe(113)
+    // A change cannot sell what the list does not sell.
+    expect(sharedPriceFor('DK', 'DE', 'service_point', 1, { [priceCell(DE, 'service_point', 1)]: 50 })).toBeUndefined()
+    expect(sharedPriceFor('DK', 'US', 'home', 25, { [priceCell(priceGroupFor('US').id, 'home', 25)]: 50 })).toBeUndefined()
+  })
+
+  it('shows up in the price check and in the price of the request', () => {
+    const changes = { [priceCell('denmark', 'service_point', 1)]: 75 }
+    const check = priceCheckResult('DK', 'DK', 1, () => true, changes)
+    expect(check.options.filter((o) => o.deliveryLocation === 'service_point').map((o) => o.price)).toEqual([75, 75, 75, 75])
+    expect(check.options.filter((o) => o.deliveryLocation === 'home').map((o) => o.price)).toEqual([113, 113, 113, 113])
+    expect(listedPriceFor({ originCountry: 'DK', destinationCountry: 'DK', deliveryLocation: 'service_point', priceList: 'shared', priceChanges: changes }, 1)?.price).toBe(75)
+  })
+
+  it('accepts whole kroner only in a request', () => {
+    expect(parsePriceCheckRequest({ destinationCountry: 'DK', weight: 1, priceChanges: { 'denmark|home|1': 99 } }).ok).toBe(true)
+    for (const wrong of [99.5, 0, -1]) {
+      const parsed = parsePriceCheckRequest({ destinationCountry: 'DK', weight: 1, priceChanges: { 'denmark|home|1': wrong } })
+      expect(parsed.ok ? [] : parsed.problems.map((problem) => problem.path)).toEqual(['priceChanges.denmark|home|1'])
+    }
+  })
+})
+
+describe('the standard price list as the location screen shows it', () => {
+  const sections = priceListSections()
+
+  it('has one section per country group, with the shown weight classes', () => {
+    expect(sections.map((section) => section.id)).toEqual(PRICE_GROUPS.map((group) => group.id))
+    const denmark = sections[0]
+    expect(denmark.weights).toEqual([0.5, 1, 2, 5, 10, 15, 20, 25, 30, 35])
+    expect(denmark.prices).toEqual({ service_point: [83, 83, 103, 145, 195, 220, 230, null, null, null], home: [113, 113, 133, 173, 220, 260, 285, 310, 323, 348] })
+    const germany = sections.find((section) => section.countries.includes('DE'))
+    expect(germany?.weights).toEqual([0.5, 1, 2, 5, 10, 15, 20, 25, 30, 31.5])
+    // Outside Denmark: one column, for home and business. No pickup point.
+    expect(germany?.prices).toEqual({ home: [178, 203, 203, 203, 285, 370, 433, 550, 643, 703] })
+    expect(sections.find((section) => section.countries.includes('US'))?.prices).toEqual({ home: [499, 531, 583, 709, 967, 1341, 1731, null, null, null] })
+  })
+
+  it('shows exactly what a parcel is charged, cell by cell', () => {
+    for (const section of sections) {
+      const country = section.countries[0] ?? 'AU'
+      for (const column of ['service_point', 'home'] as const) {
+        const row = section.prices[column]
+        if (!row) {
+          if (column === 'service_point') expect(sharedPriceFor('DK', country, 'service_point', 1)).toBeUndefined()
+          continue
+        }
+        section.weights.forEach((kg, i) => {
+          expect([section.id, column, kg, sharedPriceFor('DK', country, column, kg)?.price ?? null]).toEqual([section.id, column, kg, row[i]])
+          // And a changed cell changes that parcel.
+          if (row[i] !== null) expect(sharedPriceFor('DK', country, column, kg, { [priceCell(section.id, column, kg)]: 7 })?.price).toBe(7)
+        })
+      }
+      expect(section.prices.business).toBeUndefined()
+    }
   })
 })
 

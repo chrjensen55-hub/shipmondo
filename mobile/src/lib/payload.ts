@@ -21,10 +21,11 @@ function tidyAddress(address: Address): Address {
 }
 
 // A price depends on the route, the parcels and the two addresses. Customs lines play no part.
-// `priceList: 'shared'` asks the server for the one price list every shop uses: the same price in
-// every shop and for every carrier (from version 1.14.0). The location's own price lists of
-// earlier versions are not sent any more. The agreement choice goes along only when the location
-// has made one for this carrier.
+// `priceList: 'shared'` asks the server for the price list every shop starts with: the same price
+// for every carrier (from version 1.14.0). `priceChanges` are the prices this location has changed
+// in it; they go along only when there are any. The location's price lists of earlier versions are
+// not sent any more. The agreement choice goes along only when the location has made one for this
+// carrier.
 export function quotePayload(draft: ShipmentDraft) {
   return {
     originCountry: draft.originCountry,
@@ -37,6 +38,7 @@ export function quotePayload(draft: ShipmentDraft) {
     recipient: tidyAddress(draft.recipient),
     parcels: draft.parcels,
     priceList: 'shared' as const,
+    ...(draft.priceChanges && Object.keys(draft.priceChanges).length ? { priceChanges: draft.priceChanges } : {}),
     ...(typeof draft.ownAgreement === 'boolean' ? { ownAgreement: draft.ownAgreement } : {}),
   }
 }

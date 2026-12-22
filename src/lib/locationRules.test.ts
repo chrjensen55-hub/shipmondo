@@ -9,6 +9,8 @@ import {
   hasOwnRates,
   normalizeLocation,
   ownAgreementFor,
+  priceCell,
+  priceChangeCount,
   priceProblems,
   ratesFor,
   sameSettings,
@@ -18,6 +20,8 @@ import {
   withOwnAgreement,
   withOwnRates,
   withPrice,
+  withPriceChange,
+  withoutPriceChanges,
   withoutOwnAbroadRates,
   withoutOwnRates,
   type LocationConfig,
@@ -27,6 +31,7 @@ import { bookingPayload, quotePayload } from '../../mobile/src/lib/payload'
 import type { ShipmentDraft } from '../../mobile/src/lib/types'
 import { parseQuoteRequest } from './validation'
 import { listedPriceFor, rateForWeight } from './carrierRates'
+import { priceCell as serverPriceCell, priceGroupFor } from './priceList'
 
 const location = (over: Partial<LocationConfig> = {}): LocationConfig => ({
   id: 'borups-alle',
@@ -239,6 +244,99 @@ describe('abroad prices per location and carrier', () => {
     const parsed = parseQuoteRequest(quotePayload(draftOf('GLS', 'DE')))
     if (!parsed.ok) throw new Error(`the request was refused: ${JSON.stringify(parsed.problems)}`)
     expect(listedPriceFor(parsed.data, 5)).toEqual({ price: 203, area: 'abroad', maxWeight: 5, shared: true })
+  })
+})
+
+// From version 1.14.0: every shop starts with the price list on the server and keeps only the
+// prices it has changed.
+describe("a location's own prices for the shared price list", () => {
+  const address = (country: string) => ({ fullName: 'Anna Jensen', address1: 'Borups Allé 1', postalCode: '2200', city: 'København N', country, email: 'anna@example.dk', phone: '+45 33257725' })
+  const draftOf = (shop: LocationConfig, destinationCountry: string, weight: number): ShipmentDraft => ({
+    originCountry: 'DK',
+    originPostalCode: '2200',
+    destinationCountry,
+    destinationPostalCode: '10115',
+    carrierName: 'GLS',
+    deliveryLocation: 'home',
+    sender: address('DK'),
+    recipient: address(destinationCountry),
+    parcels: [{ id: 'parcel-1', weight, length: 30, width: 20, height: 8 }],
+    contentsType: 'GOODS',
+    items: [],
+    priceChanges: shop.priceChanges,
+  })
+  // The price the server charges for what the tablet sends.
+  const charged = (shop: LocationConfig, destinationCountry: string, weight: number) => {
+    const parsed = parseQuoteRequest(quotePayload(draftOf(shop, destinationCountry, weight)))
+    if (!parsed.ok) throw new Error(`the request was refused: ${JSON.stringify(parsed.problems)}`)
+    return listedPriceFor(parsed.data, weight)?.price
+  }
+
+  it('names a price the way the server does', () => {
+    for (const [section, column, kg] of [['denmark', 'home', 1], ['denmark', 'service_point', 0.5], [priceGroupFor('DE').id, 'home', 31.5], ['sweden', 'home', 35]] as const) {
+      expect(priceCell(section, column, kg)).toBe(serverPriceCell(section, column, kg))
+    }
+    expect(priceCell('denmark', 'home', 0.5)).toBe('denmark|home|0.5')
+  })
+
+  it('starts every location on the standard prices and sends nothing extra', () => {
+    const shop = location()
+    expect(priceChangeCount(shop)).toBe(0)
+    expect('priceChanges' in quotePayload(draftOf(shop, 'DK', 1))).toBe(false)
+    expect(charged(shop, 'DK', 1)).toBe(113)
+    expect(charged(shop, 'DE', 1)).toBe(203)
+  })
+
+  it('charges the price a location has typed, at that location only', () => {
+    const shop = withPriceChange(location(), priceCell('denmark', 'home', 1), 99)
+    expect(priceChangeCount(shop)).toBe(1)
+    expect(priceChangeCount(shop, 'denmark')).toBe(1)
+    expect(priceChangeCount(shop, 'sweden')).toBe(0)
+    expect(quotePayload(draftOf(shop, 'DK', 1)).priceChanges).toEqual({ 'denmark|home|1': 99 })
+    expect(charged(shop, 'DK', 1)).toBe(99)
+    // Other weight classes and countries, and another location, keep the standard price.
+    expect(charged(shop, 'DK', 2)).toBe(133)
+    expect(charged(shop, 'DE', 1)).toBe(203)
+    expect(charged(location(), 'DK', 1)).toBe(113)
+  })
+
+  it('goes back to the standard price when the field is emptied, and to all standard prices on request', () => {
+    let shop = withPriceChange(location(), priceCell('denmark', 'home', 1), 99)
+    shop = withPriceChange(shop, priceCell(priceGroupFor('DE').id, 'home', 1), 189)
+    expect(priceChangeCount(shop)).toBe(2)
+    expect(charged(shop, 'DE', 1)).toBe(189)
+    const emptied = withPriceChange(shop, priceCell('denmark', 'home', 1), undefined)
+    expect(priceChangeCount(emptied)).toBe(1)
+    expect(charged(emptied, 'DK', 1)).toBe(113)
+    expect(charged(emptied, 'DE', 1)).toBe(189)
+    const standard = withoutPriceChanges(shop)
+    expect(priceChangeCount(standard)).toBe(0)
+    expect(charged(standard, 'DE', 1)).toBe(203)
+    expect('priceChanges' in quotePayload(draftOf(standard, 'DE', 1))).toBe(false)
+  })
+
+  it('keeps whole kroner only', () => {
+    for (const wrong of [0, -3, 99.5, Number.NaN]) expect(priceChangeCount(withPriceChange(location(), priceCell('denmark', 'home', 1), wrong))).toBe(0)
+  })
+
+  it('reads own prices back as they were saved, without anything that is not a price', () => {
+    const fallback = location()
+    const saved = JSON.parse(JSON.stringify({ ...withPriceChange(location(), 'denmark|home|1', 99), priceChanges: { 'denmark|home|1': 99, 'denmark|home|2': 'abc', 'denmark|home|5': 12.5, 'denmark|home|10': -1 } }))
+    expect(normalizeLocation(saved, fallback).priceChanges).toEqual({ 'denmark|home|1': 99 })
+    // A location saved by an earlier version has none.
+    expect(normalizeLocation(JSON.parse(JSON.stringify(location())), fallback).priceChanges).toBeUndefined()
+  })
+
+  it('counts a changed price as a change that has to be saved', () => {
+    const shop = location()
+    const changed = withPriceChange(shop, 'denmark|home|1', 99)
+    expect(sameSettings(shop, changed)).toBe(false)
+    expect(sameSettings(changed, withPriceChange(withPriceChange(shop, 'sweden|home|1', 5), 'denmark|home|1', 99))).toBe(false)
+    // The same prices typed in another order are the same settings.
+    const a = withPriceChange(withPriceChange(shop, 'denmark|home|1', 99), 'sweden|home|1', 250)
+    const b = withPriceChange(withPriceChange(shop, 'sweden|home|1', 250), 'denmark|home|1', 99)
+    expect(sameSettings(a, b)).toBe(true)
+    expect(sameSettings(shop, withPriceChange(changed, 'denmark|home|1', undefined))).toBe(true)
   })
 })
 

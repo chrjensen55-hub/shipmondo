@@ -28,8 +28,10 @@ const optionKey = (option: PriceCheckOption) => `${option.carrier}|${option.deli
 // sender step: carrier, delivery and parcel are then chosen already, so those three steps are
 // skipped. The recipient step opens with the country chosen here.
 //
-// The prices come from the server's price list (/api/price-check), the same list the review step
-// is priced from, so the price shown here is the price the customer pays.
+// The prices come from the server (/api/price-check): the standard price list with the prices this
+// location has changed, the same as the review step is priced from. So the price shown here is the
+// price the customer pays. Outside Denmark no pickup point is sold, so the list then only has home
+// delivery and business.
 export default function PriceCheckStep() {
   const router = useRouter()
   const { draft, setDraft } = useWizard()
@@ -83,7 +85,10 @@ export default function PriceCheckStep() {
     setLoading(true)
     setError('')
     try {
-      const result = await api<PriceCheckResult>('/api/price-check', { method: 'POST', body: JSON.stringify({ originCountry: 'DK', destinationCountry: country, weight }) })
+      // The prices this location has changed go along, so the list shows what this shop charges.
+      const changes = activeLocation.priceChanges
+      const body = { originCountry: 'DK', destinationCountry: country, weight, ...(changes && Object.keys(changes).length ? { priceChanges: changes } : {}) }
+      const result = await api<PriceCheckResult>('/api/price-check', { method: 'POST', body: JSON.stringify(body) })
       if (asked !== question.current) return
       // Only the carriers this location offers, as on the first page.
       const offered: string[] = CARRIERS.filter((c) => activeLocation.carriers[c.name] !== false).map((c) => c.name)

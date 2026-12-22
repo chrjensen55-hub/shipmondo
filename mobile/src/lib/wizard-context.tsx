@@ -55,10 +55,11 @@ export function WizardProvider({ children }: { children: ReactNode }) {
 
   // Derived during render (not stored via an effect) so the draft always carries whichever
   // location is currently active on this tablet, including a location switched mid-flow: the
-  // location's agreement choice for the chosen carrier. Prices are no part of the draft: every
-  // shop uses the one price list on the server.
+  // location's agreement choice for the chosen carrier, and the prices the location has changed in
+  // the price list. The standard prices are no part of the draft: they are on the server.
   const ownAgreement = ownAgreementFor(activeLocation, draftState.carrierName)
-  const draft = draftState.ownAgreement === ownAgreement ? draftState : { ...draftState, ownAgreement }
+  const priceChanges = activeLocation.priceChanges
+  const draft = draftState.ownAgreement === ownAgreement && draftState.priceChanges === priceChanges ? draftState : { ...draftState, ownAgreement, priceChanges }
 
   function reset() {
     setDraft({ ...initialDraft(), ownAgreement: undefined })

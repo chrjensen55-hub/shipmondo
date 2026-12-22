@@ -28,6 +28,44 @@ export type LocationConfig = {
   // agreement. A carrier that is missing here has not been chosen yet; the server then decides
   // per parcel from what Shipmondo reports.
   ownAgreement?: Partial<Record<CarrierName, boolean>>
+  // From version 1.14.0: the prices this location has changed in the price list every shop starts
+  // with, by cell (see priceCell). A cell that is missing here follows the standard price list on
+  // the server. The four older lists above are still kept, but no longer used or shown.
+  priceChanges?: PriceChanges
+}
+
+// A location's own prices: cell of the price list → whole kroner.
+export type PriceChanges = Record<string, number>
+// The two price columns of the price list: a pickup point (Denmark only), and an address. Home and
+// business cost the same, so they share the "home" column.
+export type PriceListColumn = 'service_point' | 'home'
+
+/**
+ * The name of one price of the price list: its section (a country group), its column and its
+ * weight class, for example "denmark|home|2". The server builds the same names (priceCell in
+ * src/lib/priceList.ts); src/lib/locationRules.test.ts fails when they differ.
+ */
+export const priceCell = (sectionId: string, column: PriceListColumn, maxWeight: number) => `${sectionId}|${column}|${maxWeight}`
+
+const isOwnPrice = (price: unknown): price is number => typeof price === 'number' && Number.isInteger(price) && price > 0
+
+/** Sets the location's own price for one cell. Anything that is not a whole, positive number takes the own price away again. */
+export function withPriceChange(location: LocationConfig, cell: string, price: number | undefined): LocationConfig {
+  const rest = { ...location.priceChanges }
+  if (isOwnPrice(price)) rest[cell] = price
+  else delete rest[cell]
+  return { ...location, priceChanges: rest }
+}
+
+/** Takes away every own price of the location, so it follows the standard price list again. */
+export function withoutPriceChanges(location: LocationConfig): LocationConfig {
+  return { ...location, priceChanges: {} }
+}
+
+/** How many prices the location has changed: all of them, or those of one section of the price list. */
+export function priceChangeCount(location: LocationConfig, sectionId?: string): number {
+  const cells = Object.keys(location.priceChanges ?? {})
+  return sectionId === undefined ? cells.length : cells.filter((cell) => cell.startsWith(`${sectionId}|`)).length
 }
 
 export function isCarrierName(name: string | undefined): name is CarrierName {
@@ -190,6 +228,10 @@ export function normalizeLocation(saved: Partial<LocationConfig> | undefined, fa
     const agreement = saved.ownAgreement?.[carrier]
     if (typeof agreement === 'boolean') ownAgreement[carrier] = agreement
   }
+  const priceChanges: PriceChanges = {}
+  if (saved.priceChanges && typeof saved.priceChanges === 'object') {
+    for (const [cell, price] of Object.entries(saved.priceChanges)) if (isOwnPrice(price)) priceChanges[cell] = price
+  }
   return {
     id: fallback.id,
     name: typeof saved.name === 'string' && saved.name ? saved.name : fallback.name,
@@ -200,6 +242,7 @@ export function normalizeLocation(saved: Partial<LocationConfig> | undefined, fa
     abroadRates: isAbroadRates(saved.abroadRates) ? saved.abroadRates : fallback.abroadRates,
     ...(Object.keys(carrierAbroadRates).length ? { carrierAbroadRates } : {}),
     ...(Object.keys(ownAgreement).length ? { ownAgreement } : {}),
+    ...(Object.keys(priceChanges).length ? { priceChanges } : {}),
   }
 }
 
@@ -213,6 +256,7 @@ export function sameSettings(a: LocationConfig, b: LocationConfig): boolean {
       abroadRates: l.abroadRates.map((b) => [b.maxWeight, ...ABROAD_ZONES.map((zone) => b.prices[zone])]),
       carrierAbroadRates: CARRIER_NAMES.map((c) => l.carrierAbroadRates?.[c]?.map((b) => [b.maxWeight, ...ABROAD_ZONES.map((zone) => b.prices[zone])]) ?? null),
       ownAgreement: CARRIER_NAMES.map((c) => l.ownAgreement?.[c] ?? null),
+      priceChanges: Object.entries(l.priceChanges ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
     })
   return tidy(a) === tidy(b)
 }

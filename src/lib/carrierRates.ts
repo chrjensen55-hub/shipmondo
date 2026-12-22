@@ -1,4 +1,4 @@
-import { sharedPriceFor } from './priceList'
+import { sharedPriceFor, type PriceChanges } from './priceList'
 
 export type DeliveryLocation = 'home' | 'service_point' | 'business'
 export type BoxSize = { length: number; width: number; height: number }
@@ -96,6 +96,8 @@ export type PriceListChoice = {
   destinationCountry: string
   deliveryLocation: DeliveryLocation
   priceList?: 'shared'
+  // The prices the shop has changed on its tablet, with the shared list (see src/lib/priceList.ts).
+  priceChanges?: PriceChanges
   locationRates?: DomesticBracket[]
   locationAbroadRates?: IntlBracket[]
 }
@@ -103,17 +105,17 @@ export type PriceListChoice = {
 /**
  * The price list entry for a request, or undefined when the price list has no price for it.
  *
- * A request with `priceList: 'shared'` (tablet app 1.14.0 and later) is priced from the one price
- * list every shop uses (src/lib/priceList.ts): the same price for every shop and every carrier,
- * with a price of its own for a pickup point, a home address and a business address. The location
- * lists play no part in it.
+ * A request with `priceList: 'shared'` (tablet app 1.14.0 and later) is priced from the price list
+ * every shop starts with (src/lib/priceList.ts): the same price for every carrier, one price for a
+ * pickup point and one for an address. `priceChanges` are the prices the shop has changed on its
+ * tablet; they are used instead of the standard prices. The older location lists play no part.
  *
  * Every other request (tablets on an app version before 1.14.0, and the website's own wizard) is
  * priced as before: from the location's lists the tablet sent, or the defaults in this file.
  */
 export function listedPriceFor(request: PriceListChoice, weightKg: number): PriceListMatch | undefined {
   if (request.priceList === 'shared') {
-    const shared = sharedPriceFor(request.originCountry, request.destinationCountry, request.deliveryLocation, weightKg)
+    const shared = sharedPriceFor(request.originCountry, request.destinationCountry, request.deliveryLocation, weightKg, request.priceChanges)
     if (!shared) return undefined
     return { price: shared.price, area: request.destinationCountry === request.originCountry ? 'denmark' : 'abroad', maxWeight: shared.maxWeight, shared: true }
   }

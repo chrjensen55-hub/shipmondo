@@ -8,20 +8,22 @@ import { Button } from '@/components/Button'
 import { Toggle } from '@/components/Toggle'
 import { CarrierLogo } from '@/components/CarrierLogo'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LocationPrices } from '@/components/LocationPrices'
 import { useLocations } from '@/lib/location-context'
 import { ApiError } from '@/lib/api'
 import { fetchAgreements } from '@/lib/agreements'
 import { CONTENT_MAX_WIDTH, PADDED_MAX_WIDTH } from '@/lib/layout'
-import { CARRIER_NAMES, agreementWarning, sameSettings, withAgreementsFromShipmondo, withOwnAgreement, type AgreementStatuses, type CarrierName, type LocationConfig } from '@/lib/locationRules'
+import { CARRIER_NAMES, agreementWarning, priceChangeCount, sameSettings, withAgreementsFromShipmondo, withOwnAgreement, type AgreementStatuses, type CarrierName, type LocationConfig } from '@/lib/locationRules'
 
 // Admin → Settings → Location. The list picks the location this tablet stands in. The editor sets,
-// for that location: which carriers the customers see, and whether each carrier is booked on the
-// shop's own agreement or on Shipmondo's. Nothing counts until Save is pressed, except the
-// agreement switches that are filled in from Shipmondo the first time (see askShipmondo).
+// for that location: which carriers the customers see, whether each carrier is booked on the
+// shop's own agreement or on Shipmondo's, and the prices. Nothing counts until Save is pressed,
+// except the agreement switches that are filled in from Shipmondo the first time (see askShipmondo).
 //
-// Prices are not set here any more. From version 1.14.0 every shop and every carrier uses one
-// price list, which lives on the server (owner's rule of 22 Dec 2026). The price lists a location
-// typed in earlier versions stay saved on the tablet, untouched, but are not used.
+// Prices (from version 1.14.0, owner's rules of 22 Dec 2026): every shop starts with the same price
+// list, which lives on the server, and can change any price of it here (LocationPrices). Only the
+// changed prices are kept with the location. The price lists a location typed in versions before
+// 1.14.0 stay saved on the tablet, untouched, but are no longer shown or used.
 
 type Check = { state: 'asking' | 'done' | 'failed' | 'not_set_up'; statuses: AgreementStatuses }
 
@@ -49,11 +51,12 @@ export default function LocationScreen() {
           <Text className="text-[28px] font-semibold text-ink" accessibilityRole="header">
             Locations
           </Text>
-          <Text className="-mt-1 text-sm text-muted">Pick the location this tablet stands in. That opens its carriers and agreements.</Text>
+          <Text className="-mt-1 text-sm text-muted">Pick the location this tablet stands in. That opens its carriers, agreements and prices.</Text>
           {locations.map((location) => {
             const active = location.id === activeLocationId
             const carriersOn = CARRIER_NAMES.filter((name) => location.carriers[name]).length
             const ownAgreements = CARRIER_NAMES.filter((name) => location.ownAgreement?.[name])
+            const ownPrices = priceChangeCount(location)
             return (
               <Pressable
                 key={location.id}
@@ -66,6 +69,7 @@ export default function LocationScreen() {
                   <Text className="text-sm text-muted">
                     {carriersOn} of {CARRIER_NAMES.length} carriers on
                     {ownAgreements.length ? ` · Own agreement: ${ownAgreements.join(', ')}` : ''}
+                    {ownPrices ? ` · ${ownPrices} own ${ownPrices === 1 ? 'price' : 'prices'}` : ''}
                   </Text>
                 </View>
                 {active && (
@@ -191,7 +195,7 @@ function LocationEditor({ saved, onClose }: { saved: LocationConfig; onClose: ()
               <Text className="text-xs font-bold text-white">Active</Text>
             </View>
           </View>
-          <Text className="text-sm text-muted">This tablet now works for this location. Customers see only the carriers set here.</Text>
+          <Text className="text-sm text-muted">This tablet now works for this location. Customers see only the carriers and prices set here.</Text>
         </View>
 
         <View className="gap-3 rounded-md border border-line bg-white p-4">
@@ -215,11 +219,7 @@ function LocationEditor({ saved, onClose }: { saved: LocationConfig; onClose: ()
           ))}
         </View>
 
-        <View className="gap-1.5 rounded-md border border-line bg-white p-4">
-          <Text className="text-lg font-bold text-ink">Prices</Text>
-          <Text className="text-sm text-body">Every shop and every carrier uses the same Pak &amp; Send price list. Prices are no longer set on the tablet.</Text>
-          <Text className="text-sm text-muted">To see a price, tap &quot;Calculate price&quot; on the first page. Head office changes the price list, and the tablets then show the new prices by themselves.</Text>
-        </View>
+        <LocationPrices location={draft} onChange={setDraft} />
       </View>
 
       <ConfirmDialog

@@ -1,5 +1,5 @@
 import type { DeliveryLocation } from './carrierRates'
-import { heaviestSharedWeight, sharedPriceFor } from './priceList'
+import { heaviestSharedWeight, sharedPriceFor, type PriceChanges } from './priceList'
 
 // The price check of the tablet app (from version 1.14.0): the customer chooses a country and a
 // weight and sees what each carrier costs, before any address is typed. The prices are the shared
@@ -24,13 +24,14 @@ export type PriceCheckResult = { options: PriceCheckOption[]; reason?: 'no_price
 /**
  * `canDeliver` says whether a carrier has a product for a delivery choice on this route. With a
  * Shipmondo account it comes from Shipmondo's product list; the sample mode says yes to everything.
+ * `changes` are the prices the shop has changed on its tablet.
  */
-export function priceCheckResult(originCountry: string, destinationCountry: string, weightKg: number, canDeliver: (carrier: string, location: DeliveryLocation) => boolean): PriceCheckResult {
+export function priceCheckResult(originCountry: string, destinationCountry: string, weightKg: number, canDeliver: (carrier: string, location: DeliveryLocation) => boolean, changes?: PriceChanges): PriceCheckResult {
   const options: PriceCheckOption[] = []
   let priced = false
   for (const [carrier, locations] of Object.entries(CARRIER_DELIVERY_CHOICES)) {
     for (const deliveryLocation of locations) {
-      const listed = sharedPriceFor(originCountry, destinationCountry, deliveryLocation, weightKg)
+      const listed = sharedPriceFor(originCountry, destinationCountry, deliveryLocation, weightKg, changes)
       if (!listed) continue
       priced = true
       if (canDeliver(carrier, deliveryLocation)) options.push({ carrier, deliveryLocation, price: listed.price, maxWeight: listed.maxWeight })

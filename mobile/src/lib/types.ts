@@ -44,6 +44,8 @@ export type ShipmentDraft = {
   // The location's choice for the chosen carrier: true books on the shop's own agreement with the
   // carrier, false on Shipmondo's. Undefined = not chosen yet (see locationRules.ts).
   ownAgreement?: boolean
+  // The prices the active location has changed in the price list (see locationRules.ts).
+  priceChanges?: Record<string, number>
 }
 
 export type ShippingQuote = {
@@ -70,3 +72,8 @@ export type PriceCheckOption = { carrier: string; deliveryLocation: DeliveryLoca
 // price for the weight ('no_price', with the heaviest weight it does have a price for to that
 // country) or no carrier delivers there ('no_carrier').
 export type PriceCheckResult = { options: PriceCheckOption[]; reason?: 'no_price' | 'no_carrier'; heaviest?: number }
+
+// One section of the standard price list, as /api/price-list sends it for the location screen: a
+// country group, its weight classes and the standard price of each. null = no price (not sold at
+// that weight). `service_point` is only there for Denmark; `home` is for home and business.
+export type PriceListSection = { id: string; heading: string; countries: string[]; weights: number[]; prices: { service_point?: (number | null)[]; home?: (number | null)[] } }
