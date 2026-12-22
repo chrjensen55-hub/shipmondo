@@ -1,29 +1,34 @@
-// Ported from the web app's src/lib/carrierRates.ts — only the client-side UX defaults (weight
-// bracket choices, a reasonable box size per bracket). Actual pricing is computed server-side by
-// /api/quotes; this app never prices anything itself.
-import { DEFAULT_ABROAD_RATES } from './abroadRates'
+// The weight classes the customer chooses between, and a reasonable box for each of them.
+//
+// The prices themselves are not in the app. From version 1.14.0 every shop and every carrier uses
+// one price list, which lives on the server (src/lib/priceList.ts in the web app): the price check
+// asks /api/price-check and the review step shows what /api/quotes answers, so a new price list
+// reaches the tablets without a new app version. No React Native code in here, so the server's
+// tests can check this file against the price list (src/lib/priceList.test.ts).
 
 export type DeliveryLocation = 'home' | 'service_point' | 'business'
 export type BoxSize = { length: number; width: number; height: number }
 
-// Fallback domestic brackets, used before the active shop location's own rates have loaded.
-// Matches Courier Copenhagen's defaults — see src/lib/locations.ts.
-const DEFAULT_DOMESTIC_BRACKETS: DomesticBracket[] = [{ maxWeight: 1, service_point: 89 }, { maxWeight: 5, service_point: 98 }, { maxWeight: 10, service_point: 149 }, { maxWeight: 20, service_point: 198 }, { maxWeight: 35, service_point: null }]
+// Upper limits in kg, as on the price list. The price list has two more columns, 0.25 kg and 3 kg.
+// They cost the same as 0.5 kg and 5 kg in every row, so the customer is not asked to tell them apart.
+const COMMON_WEIGHT_CLASSES = [0.5, 1, 2, 5, 10, 15, 20, 25, 30]
 
-export type DomesticBracket = { maxWeight: number; service_point: number | null }
-// Only the weight classes of an abroad price list matter here, not its prices.
-export type AbroadWeightClass = { maxWeight: number }
+// The heaviest class is 35 kg to these countries (Denmark, the Nordic countries and the North
+// Atlantic) and 31.5 kg to every other country.
+export const HEAVIEST_35_KG_COUNTRIES: readonly string[] = ['DK', 'FI', 'FO', 'GL', 'IS', 'NO', 'SE']
 
-// `domesticBrackets` and `abroadBrackets` are the active shop location's own price lists for the
-// chosen carrier (see src/lib/locations.ts) — different locations can offer different weight
-// classes, so the bracket set shown to the customer always reflects whichever location this tablet
-// is currently set to. The weight is chosen before the recipient's country, so the picker shows the
-// weight classes of both lists; the price is worked out from the right list once the country is
-// known, and is first shown on the review step.
-export function weightBrackets(location: DeliveryLocation, domesticBrackets: DomesticBracket[] = DEFAULT_DOMESTIC_BRACKETS, abroadBrackets: AbroadWeightClass[] = DEFAULT_ABROAD_RATES): number[] {
-  const domestic = domesticBrackets.filter((b) => location !== 'service_point' || b.service_point !== null).map((b) => b.maxWeight)
-  const abroad = abroadBrackets.map((b) => b.maxWeight)
-  return [...new Set([...domestic, ...abroad])].sort((a, b) => a - b)
+// No country has a pickup point price above this weight.
+export const HEAVIEST_PICKUP_POINT_KG = 20
+
+/**
+ * The weight classes to choose between. Without a country (the parcel step comes before the
+ * recipient's country) the classes go up to 35 kg; with a delivery choice of pickup point they
+ * stop at the heaviest pickup point class.
+ */
+export function weightClasses(country?: string, location?: DeliveryLocation): number[] {
+  const heaviest = country === undefined || HEAVIEST_35_KG_COUNTRIES.includes(country) ? 35 : 31.5
+  const all = [...COMMON_WEIGHT_CLASSES, heaviest]
+  return location === 'service_point' ? all.filter((kg) => kg <= HEAVIEST_PICKUP_POINT_KG) : all
 }
 
 // The suggested box of a weight class must not weigh more by volume (length × width × height / 5000)
@@ -31,6 +36,7 @@ export function weightBrackets(location: DeliveryLocation, domesticBrackets: Dom
 // the 2 kg class until version 1.13.0: its box was the 3 kg one (2.6 kg by volume), so a 2 kg
 // parcel cost the 5 kg price. Same table as the web app's src/lib/carrierRates.ts.
 const BOX_SIZES: (BoxSize & { upTo: number })[] = [
+  { upTo: 0.5, length: 25, width: 18, height: 5 },
   { upTo: 1, length: 30, width: 20, height: 8 },
   { upTo: 2, length: 32, width: 25, height: 12 },
   { upTo: 3, length: 35, width: 25, height: 15 },

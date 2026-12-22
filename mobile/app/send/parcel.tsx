@@ -5,22 +5,15 @@ import { Package, Plus, Ruler, Trash2, CheckCircle2 } from 'lucide-react-native'
 import { TextField } from '@/components/TextField'
 import { WizardScreen } from '@/components/WizardScreen'
 import { useWizard, firstParcelSize } from '@/lib/wizard-context'
-import { useLocations } from '@/lib/location-context'
-import { abroadRatesFor, ratesFor } from '@/lib/locationRules'
-import { boxSizeFor, weightBrackets } from '@/lib/carrierRates'
-import { useLang } from '@/lib/i18n'
+import { boxSizeFor, weightClasses } from '@/lib/carrierRates'
+import { formatWeightRange } from '@/lib/format'
+import { useLang, useLangCode } from '@/lib/i18n'
 import type { Parcel } from '@/lib/types'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const boxWeightImage = require('../../assets/images/box-weight.png')
 const boxSizeImage = require('../../assets/images/box-size.png')
 /* eslint-enable @typescript-eslint/no-require-imports */
-
-// Plain "0 - 1 kg" rather than switching to grams below 1kg — a customer glancing at the tile
-// should be able to read the range at a single unit without doing a mental conversion.
-function formatWeightRange(lower: number, upper: number) {
-  return `${lower} - ${upper} kg`
-}
 
 // Box icon size steps up in fixed increments across the bracket range so the largest boxes read as
 // bigger without a 35 kg box becoming 35x the size of a 1 kg one.
@@ -34,12 +27,11 @@ function iconSizeFor(index: number, total: number) {
 export default function ParcelStep() {
   const router = useRouter()
   const { draft, setDraft } = useWizard()
-  const { activeLocation } = useLocations()
   const tr = useLang()
   const [weightChosen, setWeightChosen] = useState<Set<string>>(new Set())
-  // The country is chosen two steps later, so the weight classes of both price lists are shown
-  // (Denmark and abroad). The price follows the country and is first shown on the review step.
-  const brackets = weightBrackets(draft.deliveryLocation, ratesFor(activeLocation, draft.carrierName), abroadRatesFor(activeLocation, draft.carrierName))
+  // The country is chosen two steps later, so every weight class of the price list is shown for
+  // the chosen delivery. The price follows the country and is first shown on the review step.
+  const brackets = weightClasses(undefined, draft.deliveryLocation)
 
   function chooseWeight(id: string, maxWeight: number) {
     setWeightChosen((prev) => new Set(prev).add(id))
@@ -54,7 +46,7 @@ export default function ParcelStep() {
 
   function addParcel() {
     const id = `parcel-${Date.now()}`
-    setDraft((d) => ({ ...d, parcels: [...d.parcels, { id, ...firstParcelSize(d.deliveryLocation, ratesFor(activeLocation, d.carrierName), abroadRatesFor(activeLocation, d.carrierName)) }] }))
+    setDraft((d) => ({ ...d, parcels: [...d.parcels, { id, ...firstParcelSize(d.deliveryLocation) }] }))
   }
 
   function removeParcel(id: string) {
@@ -123,6 +115,7 @@ function ParcelCard({
   onRemove: () => void
 }) {
   const tr = useLang()
+  const lang = useLangCode()
   return (
     <View className="gap-3.5 rounded-md border border-line bg-white p-4">
       <View className="flex-row items-center justify-between">
@@ -146,7 +139,7 @@ function ParcelCard({
               key={max}
               accessibilityRole="radio"
               accessibilityState={{ selected }}
-              accessibilityLabel={`${formatWeightRange(lower, max)}, ${tr.maxSizeLabel} ${box.length}×${box.width}×${box.height} cm`}
+              accessibilityLabel={`${formatWeightRange(lower, max, lang)}, ${tr.maxSizeLabel} ${box.length}×${box.width}×${box.height} cm`}
               onPress={() => onChooseWeight(max)}
               className={`min-h-[104px] w-[31%] items-center justify-center gap-1 rounded-md border-2 px-1 py-2.5 active:bg-line sm:min-h-[124px] ${selected ? 'border-ocean bg-mint' : 'border-line bg-white'}`}
             >
@@ -156,7 +149,8 @@ function ParcelCard({
                 </View>
               )}
               <Package size={iconSizeFor(i, brackets.length)} color={selected ? '#0B4F82' : '#6B7280'} strokeWidth={1.75} />
-              <Text className={`text-center text-sm font-bold sm:text-lg ${selected ? 'text-ocean' : 'text-ink'}`}>{formatWeightRange(lower, max)}</Text>
+              {/* Plain "0,5 - 1 kg" at a single unit, so the range reads at a glance without converting grams. */}
+              <Text className={`text-center text-sm font-bold sm:text-lg ${selected ? 'text-ocean' : 'text-ink'}`}>{formatWeightRange(lower, max, lang)}</Text>
               <Text className="text-center text-xs text-muted sm:text-sm">
                 {tr.maxSizeLabel} {box.length}×{box.width}×{box.height} cm
               </Text>

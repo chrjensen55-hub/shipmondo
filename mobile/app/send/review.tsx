@@ -10,6 +10,7 @@ import { localCountryName } from '@/lib/countryNames'
 import { api } from '@/lib/api'
 import { bookingPayload } from '@/lib/payload'
 import { explainError } from '@/lib/problems'
+import { formatKg, formatPrice } from '@/lib/format'
 import { useLang, useLangCode } from '@/lib/i18n'
 
 export default function ReviewStep() {
@@ -33,7 +34,7 @@ export default function ReviewStep() {
         method: 'POST',
         body: JSON.stringify(bookingPayload(draft, needsCustoms, Crypto.randomUUID())),
       })
-      router.replace({ pathname: '/send/confirmation', params: { reference: result.reference, tracking: result.tracking, shipmentId: String(result.shipmentId ?? ''), customerPrice: String(quote.customerPrice) } })
+      router.replace({ pathname: '/send/confirmation', params: { reference: result.reference, tracking: result.tracking, shipmentId: String(result.shipmentId ?? ''), customerPrice: formatPrice(quote.customerPrice, lang) } })
     } catch (err) {
       setError(explainError(err, tr, tr.bookingError))
     } finally {
@@ -45,25 +46,17 @@ export default function ReviewStep() {
   const parcelUnit = parcelCount > 1 ? tr.parcelPlural : tr.parcelSingular
   const canSubmit = confirmed && !booking && !missingHsCode && !!quote
 
-  // Under the price of a parcel going abroad: the zone of the price list and the weight class the
-  // price belongs to (for example "Europe 1 · up to 5 kg"), so customer and staff can check it
-  // against the price list. A parcel the price list has no price for says so instead.
   const abroad = draft.destinationCountry !== draft.originCountry
-  const listed = quote?.metadata.priceList
-  const zoneName: Record<string, string> = {
-    europe1: tr.zoneEurope1,
-    europe2: tr.zoneEurope2,
-    norway_switzerland_liechtenstein: tr.zoneNorwaySwitzerlandLiechtenstein,
-    rest_of_world: tr.zoneRestOfWorld,
-    faroe_islands: tr.zoneFaroeIslands,
-    greenland: tr.zoneGreenland,
-  }
-  let priceNote: string | undefined
-  if (abroad && listed?.area === 'abroad' && listed.zone) priceNote = `${zoneName[listed.zone]} · ${tr.priceUpToKg.replace('{kg}', String(listed.maxWeight))}`
-  else if (abroad && quote?.metadata.offPriceList) priceNote = tr.priceNotOnList
-
   const servicePointName = (draft.carrierName && SERVICE_POINT_LABEL[draft.carrierName]) || tr.servicePointFallback
   const deliveryName = draft.deliveryLocation === 'service_point' ? servicePointName : draft.deliveryLocation === 'business' ? tr.businessDelivery : tr.homeDelivery
+
+  // Under the price: the delivery choice and the weight class the price belongs to (for example
+  // "Home delivery · up to 5 kg"), so customer and staff can check it against the price list.
+  // A parcel the price list has no price for says so instead.
+  const listed = quote?.metadata.priceList
+  let priceNote: string | undefined
+  if (listed) priceNote = `${deliveryName} · ${tr.priceUpToKg.replace('{kg}', formatKg(listed.maxWeight, lang))}`
+  else if (quote?.metadata.offPriceList) priceNote = tr.priceNotOnList
 
   return (
     <WizardScreen
@@ -91,10 +84,10 @@ export default function ReviewStep() {
             </View>
             <View className="max-w-[55%] items-end">
               <Text className="text-right text-xs font-semibold text-muted">{abroad ? `${tr.priceToLabel} ${localCountryName(draft.destinationCountry, lang)}` : tr.priceLabel}</Text>
-              <Text className="text-2xl font-bold text-ocean">{quote?.customerPrice} DKK</Text>
+              <Text className="text-2xl font-bold text-ocean">{quote ? formatPrice(quote.customerPrice, lang) : ''} DKK</Text>
             </View>
           </View>
-          {/* On a line of its own, so a long zone name never squeezes the carrier and the price. */}
+          {/* On a line of its own, so a long delivery name never squeezes the carrier and the price. */}
           {priceNote ? <Text className="text-right text-xs text-muted sm:text-sm">{priceNote}</Text> : null}
         </View>
 
@@ -109,7 +102,7 @@ export default function ReviewStep() {
         </View>
 
         <View className="gap-4 border-t border-line p-4 sm:flex-row sm:gap-6">
-          <Row icon={Package} label={tr.cardParcel} lines={[`${parcelCount} ${parcelUnit}, ${draft.parcels.reduce((n, p) => n + p.weight, 0)} kg`]} />
+          <Row icon={Package} label={tr.cardParcel} lines={[`${parcelCount} ${parcelUnit}, ${formatKg(Math.round(draft.parcels.reduce((n, p) => n + p.weight, 0) * 100) / 100, lang)} kg`]} />
           <Row icon={Truck} label={tr.cardDelivery} lines={[deliveryName]} />
         </View>
       </View>

@@ -1,45 +1,25 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import type { Address, DeliveryLocation, ShipmentDraft, ShippingQuote } from './types'
-import { boxSizeFor, weightBrackets, type AbroadWeightClass, type DomesticBracket } from './carrierRates'
+import { boxSizeFor, weightClasses } from './carrierRates'
 import { useLocations } from './location-context'
-import { defaultLocations } from './locations'
-import { abroadRatesFor, ownAgreementFor, ratesFor } from './locationRules'
+import { ownAgreementFor } from './locationRules'
 import { hasPhoneDigits } from './dialCodes'
 
-export const CARRIERS = [
-  { name: 'DAO', tagline: 'Fast Danish parcel delivery' },
-  { name: 'Bring', tagline: 'Flexible Nordic delivery' },
-  { name: 'PostNord', tagline: 'Nordic parcel specialist' },
-  { name: 'GLS', tagline: 'Affordable European parcels' },
-] as const
-
-export const SERVICE_POINT_LABEL: Record<string, string> = { GLS: 'GLS PakkeShop', DAO: 'daoSHOP', PostNord: 'PostNord Service Point', Bring: 'Bring pickup point' }
-
-// Delivery choices each carrier offers, in the order shown on the delivery step. The server books
-// the matching Shipmondo product for each (see PRODUCTS_BY_DELIVERY in the web app's
-// src/lib/shipmondo/quotes.ts): Bring and DAO have no business (erhverv) product.
-const DELIVERY_OPTIONS: Record<string, DeliveryLocation[]> = {
-  PostNord: ['service_point', 'home', 'business'],
-  GLS: ['service_point', 'home', 'business'],
-  Bring: ['service_point', 'home'],
-  DAO: ['service_point', 'home'],
-}
-
-export function deliveryOptionsFor(carrierName?: string): DeliveryLocation[] {
-  return (carrierName && DELIVERY_OPTIONS[carrierName]) || ['service_point', 'home']
-}
+// The carriers and their delivery choices live in carriers.ts; they are passed on from here so
+// the steps keep one place to import from.
+export { CARRIERS, SERVICE_POINT_LABEL, deliveryOptionsFor } from './carriers'
 export const HS_CODE_RE = /^\d{6}(\d{2}){0,3}$/
 
 const blankAddress = (country = 'DK'): Address => ({ fullName: '', company: '', address1: '', address2: '', postalCode: '', city: '', country, email: '', phone: '' })
 
-export function firstParcelSize(location: DeliveryLocation, domesticBrackets?: DomesticBracket[], abroadBrackets?: AbroadWeightClass[]) {
-  const brackets = weightBrackets(location, domesticBrackets, abroadBrackets)
-  const first = brackets[0]
-  return first !== undefined ? { weight: first, ...boxSizeFor(first) } : { weight: 1, length: 30, width: 20, height: 8 }
+// The lightest weight class of a delivery choice, in its suggested box: what a parcel starts as
+// until the customer chooses a weight.
+export function firstParcelSize(location: DeliveryLocation) {
+  const lightest = weightClasses(undefined, location)[0]
+  return { weight: lightest, ...boxSizeFor(lightest) }
 }
 
 function initialDraft(): ShipmentDraft {
-  const { rates, abroadRates } = defaultLocations()[0]
   return {
     originCountry: 'DK',
     originPostalCode: '',
@@ -49,11 +29,9 @@ function initialDraft(): ShipmentDraft {
     deliveryLocation: 'home',
     sender: blankAddress(),
     recipient: blankAddress('DK'),
-    parcels: [{ id: 'parcel-1', ...firstParcelSize('home', rates, abroadRates) }],
+    parcels: [{ id: 'parcel-1', ...firstParcelSize('home') }],
     contentsType: 'GOODS',
     items: [],
-    locationRates: rates,
-    locationAbroadRates: abroadRates,
   }
 }
 
@@ -77,18 +55,14 @@ export function WizardProvider({ children }: { children: ReactNode }) {
 
   // Derived during render (not stored via an effect) so the draft always carries whichever
   // location is currently active on this tablet, including a location switched mid-flow: the
-  // price lists of the chosen carrier for Denmark and for abroad (its own list, or the location's
-  // standard list) and the location's agreement choice for that carrier.
-  const rates = ratesFor(activeLocation, draftState.carrierName)
-  const abroadRates = abroadRatesFor(activeLocation, draftState.carrierName)
+  // location's agreement choice for the chosen carrier, and the prices the location has changed in
+  // the price list. The standard prices are no part of the draft: they are on the server.
   const ownAgreement = ownAgreementFor(activeLocation, draftState.carrierName)
-  const draft =
-    draftState.locationRates === rates && draftState.locationAbroadRates === abroadRates && draftState.ownAgreement === ownAgreement
-      ? draftState
-      : { ...draftState, locationRates: rates, locationAbroadRates: abroadRates, ownAgreement }
+  const priceChanges = activeLocation.priceChanges
+  const draft = draftState.ownAgreement === ownAgreement && draftState.priceChanges === priceChanges ? draftState : { ...draftState, ownAgreement, priceChanges }
 
   function reset() {
-    setDraft({ ...initialDraft(), locationRates: activeLocation.rates, locationAbroadRates: activeLocation.abroadRates, ownAgreement: undefined })
+    setDraft({ ...initialDraft(), ownAgreement: undefined })
     setQuotes([])
     setNeedsCustoms(false)
   }

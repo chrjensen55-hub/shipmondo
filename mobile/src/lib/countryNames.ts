@@ -25,8 +25,10 @@ const DA: Record<string, string> = {
   ER: 'Eritrea', SD: 'Sudan', LY: 'Libyen',
 }
 
-// Shown first in the country list, so the usual destinations are one tap away.
-export const POPULAR_COUNTRIES = ['DK', 'SE', 'NO', 'DE', 'GB', 'NL', 'FR', 'ES', 'IT', 'PL', 'US']
+// Shown first in the country list, in this order (owner's rule of 22 Dec 2026): Denmark, the Nordic
+// countries, the large European countries, then the USA and Canada. Every country follows after
+// them in alphabetical order. The website's wizard has the same list in src/lib/i18n.ts.
+export const POPULAR_COUNTRIES = ['DK', 'SE', 'NO', 'FI', 'IS', 'FO', 'GL', 'DE', 'FR', 'ES', 'IT', 'NL', 'BE', 'GB', 'PL', 'AT', 'CH', 'US', 'CA']
 
 const ENGLISH: Record<string, string> = Object.fromEntries(countries.map((c) => [c.code, c.name]))
 

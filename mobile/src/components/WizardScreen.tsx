@@ -1,5 +1,5 @@
-import { memo, type ReactNode } from 'react'
-import { Image, Text, View, type ImageSourcePropType, type ScrollViewProps } from 'react-native'
+import { memo, type ReactNode, type RefObject } from 'react'
+import { Image, Text, View, type ImageSourcePropType, type ScrollView, type ScrollViewProps } from 'react-native'
 import { useIsFocused, useRouter } from 'expo-router'
 import { Button } from './Button'
 import { KeyboardAwareScreen } from './KeyboardAwareScreen'
@@ -23,6 +23,8 @@ type Props = ScrollViewProps & {
   continueHint?: string
   error?: string
   hideBack?: boolean
+  // For a step that scrolls itself (the price check scrolls to its answer).
+  scrollViewRef?: RefObject<ScrollView | null>
   children: React.ReactNode
 }
 
@@ -49,7 +51,7 @@ export function WizardScreen(props: Props) {
   )
 }
 
-function WizardFrame({ title, subtitle, step, icon, icons, onContinue, continueLabel, continueDisabled, continueLoading, continueHint, error, hideBack, children, ...scrollProps }: Props) {
+function WizardFrame({ title, subtitle, step, icon, icons, onContinue, continueLabel, continueDisabled, continueLoading, continueHint, error, hideBack, scrollViewRef, children, ...scrollProps }: Props) {
   const router = useRouter()
   const tr = useLang()
   // Back and Continue show a spinner the moment they are tapped, and a second tap does nothing.
@@ -77,7 +79,7 @@ function WizardFrame({ title, subtitle, step, icon, icons, onContinue, continueL
     ) : null
 
   return (
-    <KeyboardAwareScreen footer={footer} contentContainerClassName="px-6 pb-8 pt-20" {...scrollProps}>
+    <KeyboardAwareScreen footer={footer} scrollViewRef={scrollViewRef} contentContainerClassName="px-6 pb-8 pt-20" {...scrollProps}>
       <View className={`w-full ${CONTENT_MAX_WIDTH} gap-4 self-center`}>
         {step ? <StepProgress step={step} /> : null}
         <View className="gap-3 sm:flex-row sm:items-center sm:gap-4">

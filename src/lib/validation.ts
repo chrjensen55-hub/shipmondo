@@ -40,6 +40,10 @@ const locationAbroadRateBracket = z.object({
   prices: z.object({ europe1: abroadPrice, europe2: abroadPrice, norway_switzerland_liechtenstein: abroadPrice, rest_of_world: abroadPrice, faroe_islands: abroadPrice, greenland: abroadPrice }),
 })
 
+// A shop's own prices for the shared price list: cell → whole kroner. A cell the list does not
+// have is ignored when the price is worked out, so only the shape is checked here.
+const priceChanges = z.record(z.string().max(80), z.number().int().positive().max(1000000)).nullish().transform((value) => value ?? undefined)
+
 // A price needs the route, the parcels and both addresses. It does not depend on the customs
 // lines, so those are not looked at here: a half-filled customs line must never block a price.
 const quoteSchema = z.object({
@@ -54,6 +58,12 @@ const quoteSchema = z.object({
   // The location's abroad price list for this carrier (app 1.13.0 and later). Without it the
   // default abroad list on the server is used.
   locationAbroadRates: z.array(locationAbroadRateBracket).min(1).nullish().transform((value) => value ?? undefined),
+  // 'shared' asks for the one price list every shop uses (app 1.14.0 and later). Such a request
+  // sends no location lists. Without it the request is priced from the location lists, as before.
+  priceList: z.literal('shared').nullish().transform((value) => value ?? undefined),
+  // The prices the shop has changed on its tablet, by cell of the shared price list (see
+  // src/lib/priceList.ts). Whole kroner only.
+  priceChanges: priceChanges,
   // The location's choice for this carrier (app 1.12.0 and later): own agreement or Shipmondo's.
   ownAgreement: z.boolean().nullish().transform((value) => value ?? undefined),
   sender: address,
@@ -88,6 +98,16 @@ const customsItemsSchema = z
   )
   .min(1)
 
+// The price check (app 1.14.0 and later): a country and a weight, before any address is typed.
+// The shared price list is for parcels sent from Denmark, so the sender's country may be left out.
+const priceCheckSchema = z.object({
+  originCountry: z.string().trim().length(2).nullish().transform((value) => value ?? 'DK'),
+  destinationCountry: z.string().trim().length(2),
+  weight: z.number().positive().max(1000),
+  priceChanges: priceChanges,
+})
+
+export type PriceCheckInput = z.infer<typeof priceCheckSchema>
 export type QuoteInput = z.infer<typeof quoteSchema>
 export type ShipmentInput = z.infer<typeof shipmentSchema>
 export type FieldProblem = { path: string; problem: 'missing' | 'too_short' | 'invalid' }
@@ -137,6 +157,7 @@ function withoutUnusedPriceList(body: unknown): unknown {
   return locationAbroadRates !== undefined && rest.originCountry === rest.destinationCountry ? rest : body
 }
 
+export const parsePriceCheckRequest = (body: unknown) => parseWith(priceCheckSchema, body)
 export const parseQuoteRequest = (body: unknown) => parseWith(quoteSchema, withoutUnusedPriceList(body))
 export const parseShipmentRequest = (body: unknown) => parseWith(shipmentSchema, withoutUnusedPriceList(body))
 export const parseCustomsItems = (items: unknown[]): Parsed<ShipmentItem[]> => parseWith(customsItemsSchema, items, ['items'])
@@ -180,6 +201,9 @@ function sentence({ path, problem }: FieldProblem): string {
     return `Customs line ${Number(second) + 1}: the ${CUSTOMS_FIELD[third] ?? 'details'} ${problem === 'missing' ? 'is missing' : 'is not valid'}.`
   }
   if (first === 'locationRates' || first === 'locationAbroadRates') return "This location's price list has an empty or wrong price. Correct it in Admin → Settings → Location."
+  if (first === 'priceChanges') return "One of this location's own prices is not a whole number of kroner. Correct it in Admin → Settings → Location."
+  if (first === 'priceList') return 'This app version asks for a price list the server does not have. Install the latest app version.'
+  if (first === 'weight') return 'No weight is chosen. Choose a weight.'
   if (first === 'carrierName') return 'No carrier is chosen. Go back to the first step.'
   if (first === 'deliveryLocation') return 'No delivery choice is made. Go back to the delivery step.'
   if (first === 'selectedQuoteId') return 'No price is chosen. Go back one step and continue again.'

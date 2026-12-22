@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { useRouter } from 'expo-router'
+import { Text, View } from 'react-native'
+import { Button } from '@/components/Button'
 import { WizardScreen } from '@/components/WizardScreen'
 import { AddressForm } from '@/components/AddressForm'
 import { useWizard } from '@/lib/wizard-context'
@@ -47,6 +49,9 @@ export default function RecipientStep() {
   // The same checks the server makes, so a detail it would refuse is caught before the price is asked.
   const problems = addressProblems(draft.recipient, { companyRequired: draft.deliveryLocation === 'business' })
   const valid = problems.length === 0
+  // No carrier is sold with a pickup point outside Denmark. The delivery was chosen before the
+  // country, so it is said here, with one tap to change to home delivery.
+  const pickupAbroad = draft.deliveryLocation === 'service_point' && draft.destinationCountry !== 'DK'
 
   async function getQuote() {
     setLoading(true)
@@ -78,11 +83,21 @@ export default function RecipientStep() {
       icon={recipientImage}
       onContinue={getQuote}
       continueLabel={loading ? tr.checkingRate : tr.continueAction}
-      continueDisabled={!valid || loading}
+      continueDisabled={!valid || loading || pickupAbroad}
       continueLoading={loading}
-      continueHint={addressHint(problems, tr)}
+      continueHint={pickupAbroad ? tr.pickupOnlyDenmarkHint : addressHint(problems, tr)}
       error={error}
     >
+      {pickupAbroad ? (
+        <View className="gap-3 rounded-sm bg-error-bg p-3.5">
+          <Text className="text-sm font-medium text-error sm:text-base" accessibilityRole="alert">
+            {tr.pickupOnlyDenmark}
+          </Text>
+          <View className="self-start">
+            <Button label={tr.switchToHomeDelivery} variant="secondary" onPress={() => setDraft((d) => ({ ...d, deliveryLocation: 'home' }))} />
+          </View>
+        </View>
+      ) : null}
       <AddressForm
         value={draft.recipient}
         onChange={onChange}
