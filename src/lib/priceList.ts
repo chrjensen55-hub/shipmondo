@@ -1,8 +1,9 @@
 import type { DeliveryLocation } from './carrierRates'
 
 // Pak & Send's price list from 1 January 2027: the sheet "Pak & Send Prisliste" of the workbook
-// "Pak og Send prislister PostNord 2027" (factor 2). It is the one price list for every shop and
-// every carrier (owner's rule of 22 Dec 2026). The tablet app from version 1.14.0 asks for it with
+// "Pak og Send prislister PostNord 2027" (factor 2). It is the one price list every shop starts
+// with (owner's rule of 22 Dec 2026). Its prices are PostNord's: from tablet app 1.15.0 the other
+// carriers cost them plus a percent the shop sets per carrier (see carrierPercentFor below). The tablet app from version 1.14.0 asks for it with
 // `priceList: 'shared'` in each request and holds no prices of its own, so a new sheet only has to
 // be put in here: the tablets then show and charge the new prices without a new app version.
 //
@@ -340,6 +341,32 @@ export function sharedPriceFor(originCountry: string, destinationCountry: string
     }
   }
   return undefined
+}
+
+// The price list is PostNord's price: the base price. From tablet app 1.15.0 (owner's rule of
+// 22 Dec 2026) every other carrier costs that price plus a percent, which each shop sets per
+// carrier on its tablet (Admin → Settings → Location; 10 % to start with for DAO, Bring and GLS,
+// and 0 means the same price as PostNord). The tablet sends its percents with every price check,
+// price and booking request, by the carrier names of the app. A request without them comes from
+// an app version before 1.15.0 and is priced as it was then: the same price for every carrier.
+export type CarrierPercent = Record<string, number>
+
+/** The percent this carrier costs more than the price list, from what the tablet sent. 0 when it sent none for the carrier. */
+export function carrierPercentFor(percents: CarrierPercent | undefined, carrier: string | undefined): number {
+  if (!percents || !carrier) return 0
+  const wanted = carrier.toLowerCase()
+  for (const [name, percent] of Object.entries(percents)) {
+    const key = name.toLowerCase()
+    // Shipmondo writes some carrier names differently from the app ("dao" for DAO), so the names
+    // are compared the way the quotes compare them: without capitals, and one may contain the other.
+    if ((key.includes(wanted) || wanted.includes(key)) && typeof percent === 'number' && Number.isFinite(percent) && percent > 0) return percent
+  }
+  return 0
+}
+
+/** A price-list price with a carrier's percent on top: whole kroner, and 50 øre goes up (83 + 10 % = 91,30, so 91). */
+export function withCarrierPercent(price: number, percent: number): number {
+  return percent > 0 ? Math.round((price * (100 + percent)) / 100) : price
 }
 
 /** The heaviest parcel the list has a price for to this country, with any delivery choice that is sold there. */

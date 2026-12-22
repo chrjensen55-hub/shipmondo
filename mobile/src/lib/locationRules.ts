@@ -2,6 +2,8 @@
 // the server's tests can check it too (src/lib/locationRules.test.ts).
 
 import { ABROAD_ZONES, cloneAbroadRates, isAbroadRates, type AbroadBracket, type AbroadZone } from './abroadRates'
+import type { DeliveryLocation } from './carrierRates'
+import { deliveryOptionsFor } from './carriers'
 
 export const CARRIER_NAMES = ['DAO', 'Bring', 'PostNord', 'GLS'] as const
 export type CarrierName = (typeof CARRIER_NAMES)[number]
@@ -32,6 +34,15 @@ export type LocationConfig = {
   // with, by cell (see priceCell). A cell that is missing here follows the standard price list on
   // the server. The four older lists above are still kept, but no longer used or shown.
   priceChanges?: PriceChanges
+  // From version 1.15.0: the delivery choices (pickup point, home, business) this location has
+  // turned on or off per carrier. A choice that is missing here is on, as long as the carrier has
+  // it at all (DELIVERY_OPTIONS in carriers.ts), so a location nobody has touched offers exactly
+  // what every location offered before.
+  deliveries?: Partial<Record<CarrierName, Partial<Record<DeliveryLocation, boolean>>>>
+  // From version 1.15.0: what a carrier costs more than the price list, in percent. The price list
+  // is PostNord's price; the other carriers cost it plus this percent (0 = the same price). A
+  // carrier that is missing here has the standard percent (DEFAULT_CARRIER_PERCENT).
+  carrierPercent?: Partial<Record<CarrierName, number>>
 }
 
 // A location's own prices: cell of the price list → whole kroner.
@@ -66,6 +77,70 @@ export function withoutPriceChanges(location: LocationConfig): LocationConfig {
 export function priceChangeCount(location: LocationConfig, sectionId?: string): number {
   const cells = Object.keys(location.priceChanges ?? {})
   return sectionId === undefined ? cells.length : cells.filter((cell) => cell.startsWith(`${sectionId}|`)).length
+}
+
+// The three delivery choices, in the order the location screen shows them.
+export const DELIVERY_CHOICES: DeliveryLocation[] = ['service_point', 'home', 'business']
+
+/** True when the carrier has this delivery choice at all (Bring and DAO have no business delivery). */
+export function carrierHasDelivery(carrierName: string, choice: DeliveryLocation): boolean {
+  return deliveryOptionsFor(carrierName).includes(choice)
+}
+
+/** True when customers at this location can choose this delivery with this carrier. */
+export function deliveryOn(location: LocationConfig, carrierName: string | undefined, choice: DeliveryLocation): boolean {
+  if (!carrierName || !carrierHasDelivery(carrierName, choice)) return false
+  return !isCarrierName(carrierName) || location.deliveries?.[carrierName]?.[choice] !== false
+}
+
+/** The delivery choices customers at this location can choose with this carrier, in the order they are shown. */
+export function deliveriesFor(location: LocationConfig, carrierName?: string): DeliveryLocation[] {
+  return deliveryOptionsFor(carrierName).filter((choice) => deliveryOn(location, carrierName, choice))
+}
+
+/** Turns one delivery choice of a carrier on or off at this location. */
+export function withDelivery(location: LocationConfig, carrier: CarrierName, choice: DeliveryLocation, on: boolean): LocationConfig {
+  return { ...location, deliveries: { ...location.deliveries, [carrier]: { ...location.deliveries?.[carrier], [choice]: on } } }
+}
+
+/**
+ * True when customers at this location can choose this carrier: it is turned on, and at least one
+ * of its delivery choices is. A carrier with every delivery choice off has nothing to offer, so it
+ * is left out like a carrier that is turned off.
+ */
+export function carrierOffered(location: LocationConfig, carrierName: string): boolean {
+  return (!isCarrierName(carrierName) || location.carriers[carrierName] !== false) && deliveriesFor(location, carrierName).length > 0
+}
+
+// The price list holds PostNord's prices: PostNord is the base. Every other carrier costs the
+// PostNord price plus a percent, which each location sets (owner's rule of 22 Dec 2026). 10 % is
+// where DAO, Bring and GLS start; 0 means the same price as PostNord. The server adds the percent
+// (withCarrierPercent in src/lib/priceList.ts): it is sent with every price and booking request.
+export const BASE_PRICE_CARRIER: CarrierName = 'PostNord'
+export const DEFAULT_CARRIER_PERCENT: Record<CarrierName, number> = { DAO: 10, Bring: 10, PostNord: 0, GLS: 10 }
+// The highest percent the server accepts (carrierPercent in src/lib/validation.ts).
+export const HIGHEST_CARRIER_PERCENT = 500
+
+const isPercent = (percent: unknown): percent is number => typeof percent === 'number' && Number.isFinite(percent) && percent >= 0 && percent <= HIGHEST_CARRIER_PERCENT
+
+/** What this carrier costs more than PostNord at this location, in percent. PostNord itself is always 0. */
+export function carrierPercentOf(location: LocationConfig, carrier: CarrierName): number {
+  if (carrier === BASE_PRICE_CARRIER) return 0
+  const own = location.carrierPercent?.[carrier]
+  return isPercent(own) ? own : DEFAULT_CARRIER_PERCENT[carrier]
+}
+
+/** Sets what a carrier costs more than PostNord at this location. Anything that is not a percent from 0 to the highest counts as 0. */
+export function withCarrierPercent(location: LocationConfig, carrier: CarrierName, percent: number): LocationConfig {
+  if (carrier === BASE_PRICE_CARRIER) return location
+  return { ...location, carrierPercent: { ...location.carrierPercent, [carrier]: isPercent(percent) ? percent : 0 } }
+}
+
+/** The percents that go to the server with every price and booking request: one for each carrier that is not PostNord. */
+export function carrierPercents(location: LocationConfig): Record<string, number> {
+  const percents: Record<string, number> = {}
+  for (const carrier of CARRIER_NAMES) if (carrier !== BASE_PRICE_CARRIER) percents[carrier] = carrierPercentOf(location, carrier)
+  return percents
 }
 
 export function isCarrierName(name: string | undefined): name is CarrierName {
@@ -232,6 +307,20 @@ export function normalizeLocation(saved: Partial<LocationConfig> | undefined, fa
   if (saved.priceChanges && typeof saved.priceChanges === 'object') {
     for (const [cell, price] of Object.entries(saved.priceChanges)) if (isOwnPrice(price)) priceChanges[cell] = price
   }
+  // A location saved by an app version before 1.15.0 has neither of these: every delivery choice
+  // the carrier has is then on, and the percent is the standard one.
+  const deliveries: NonNullable<LocationConfig['deliveries']> = {}
+  const carrierPercent: NonNullable<LocationConfig['carrierPercent']> = {}
+  for (const carrier of CARRIER_NAMES) {
+    const choices: Partial<Record<DeliveryLocation, boolean>> = {}
+    for (const choice of DELIVERY_CHOICES) {
+      const on = saved.deliveries?.[carrier]?.[choice]
+      if (typeof on === 'boolean' && carrierHasDelivery(carrier, choice)) choices[choice] = on
+    }
+    if (Object.keys(choices).length) deliveries[carrier] = choices
+    const percent = saved.carrierPercent?.[carrier]
+    if (carrier !== BASE_PRICE_CARRIER && isPercent(percent)) carrierPercent[carrier] = percent
+  }
   return {
     id: fallback.id,
     name: typeof saved.name === 'string' && saved.name ? saved.name : fallback.name,
@@ -243,6 +332,8 @@ export function normalizeLocation(saved: Partial<LocationConfig> | undefined, fa
     ...(Object.keys(carrierAbroadRates).length ? { carrierAbroadRates } : {}),
     ...(Object.keys(ownAgreement).length ? { ownAgreement } : {}),
     ...(Object.keys(priceChanges).length ? { priceChanges } : {}),
+    ...(Object.keys(deliveries).length ? { deliveries } : {}),
+    ...(Object.keys(carrierPercent).length ? { carrierPercent } : {}),
   }
 }
 
@@ -257,6 +348,9 @@ export function sameSettings(a: LocationConfig, b: LocationConfig): boolean {
       carrierAbroadRates: CARRIER_NAMES.map((c) => l.carrierAbroadRates?.[c]?.map((b) => [b.maxWeight, ...ABROAD_ZONES.map((zone) => b.prices[zone])]) ?? null),
       ownAgreement: CARRIER_NAMES.map((c) => l.ownAgreement?.[c] ?? null),
       priceChanges: Object.entries(l.priceChanges ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      // What counts, not what is stored: a choice nobody has touched is the same as one that is on.
+      deliveries: CARRIER_NAMES.map((c) => DELIVERY_CHOICES.map((choice) => deliveryOn(l, c, choice))),
+      carrierPercent: CARRIER_NAMES.map((c) => carrierPercentOf(l, c)),
     })
   return tidy(a) === tidy(b)
 }

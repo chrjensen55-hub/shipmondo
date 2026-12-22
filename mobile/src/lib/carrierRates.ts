@@ -1,7 +1,7 @@
 // The weight classes the customer chooses between, and a reasonable box for each of them.
 //
-// The prices themselves are not in the app. From version 1.14.0 every shop and every carrier uses
-// one price list, which lives on the server (src/lib/priceList.ts in the web app): the price check
+// The prices themselves are not in the app. From version 1.14.0 every shop starts with one price
+// list, which lives on the server (src/lib/priceList.ts in the web app): the price check
 // asks /api/price-check and the review step shows what /api/quotes answers, so a new price list
 // reaches the tablets without a new app version. No React Native code in here, so the server's
 // tests can check this file against the price list (src/lib/priceList.test.ts).

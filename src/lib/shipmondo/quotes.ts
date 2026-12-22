@@ -4,7 +4,7 @@ import { listProducts } from './products'
 import { calculateCustomerPrice, totalChargeableWeight, type PricingRule } from '@/lib/shipping'
 import { listedPriceFor, priceListNote } from '@/lib/carrierRates'
 import { priceCheckResult, type PriceCheckResult } from '@/lib/priceCheck'
-import { pickupPointNotSold, type PriceChanges } from '@/lib/priceList'
+import { pickupPointNotSold, type CarrierPercent, type PriceChanges } from '@/lib/priceList'
 import type { DeliveryLocation, ShipmentDraft, ShippingQuote } from '@/lib/types'
 import type { ShipmondoProduct } from './types'
 
@@ -175,7 +175,7 @@ const carrierCodesOf = (products: ShipmondoProduct[]) => [...new Set(products.ma
  * price for it and the carrier has a product for it on this route, by the same product rules the
  * quote below uses, so a choice shown here is not refused two steps later for lack of a product.
  */
-export async function getPriceCheck(originCountry: string, destinationCountry: string, weightKg: number, changes?: PriceChanges): Promise<PriceCheckResult> {
+export async function getPriceCheck(originCountry: string, destinationCountry: string, weightKg: number, changes?: PriceChanges, percents?: CarrierPercent): Promise<PriceCheckResult> {
   const products = await routeProducts(originCountry, destinationCountry)
   const carrierCodes = carrierCodesOf(products)
   const noQuotes = new Set<string>()
@@ -185,10 +185,11 @@ export async function getPriceCheck(originCountry: string, destinationCountry: s
       return product !== undefined && matchesCarrierName(product.carrier.name, carrier)
     }),
     changes,
+    percents,
   )
 }
 
-export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' | 'originPostalCode' | 'destinationCountry' | 'destinationPostalCode' | 'parcels' | 'sender' | 'recipient' | 'carrierName' | 'deliveryLocation' | 'locationRates' | 'locationAbroadRates' | 'priceList' | 'priceChanges' | 'ownAgreement'>): Promise<ShippingQuote[]> {
+export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' | 'originPostalCode' | 'destinationCountry' | 'destinationPostalCode' | 'parcels' | 'sender' | 'recipient' | 'carrierName' | 'deliveryLocation' | 'locationRates' | 'locationAbroadRates' | 'priceList' | 'priceChanges' | 'carrierPercent' | 'ownAgreement'>): Promise<ShippingQuote[]> {
   // With the shared price list no carrier is sold with a pickup point outside Denmark (owner's
   // rule of 22 Dec 2026). Such a request gets no price at all, never the carrier's own price.
   if (pickupPointNotSold(draft)) return []
@@ -208,15 +209,15 @@ export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' |
     if (!matchesCarrierName(product.carrier.name, draft.carrierName)) continue
     const realQuote = rawQuotes.find((q) => q.product_code === product.code)
     const estimated = !realQuote
-    // Pak & Send's own published price list is authoritative for what the customer is quoted —
-    // the same price applies no matter which carrier is booked, so it takes priority over
-    // Shipmondo's live /quotes/list price. From app version 1.14.0 the list is the one price list
+    // Pak & Send's own published price list is authoritative for what the customer is quoted, so
+    // it takes priority over Shipmondo's live /quotes/list price. From app version 1.14.0 the list is the one price list
     // every shop uses (src/lib/priceList.ts). For older app versions it is the active location's
     // own (its standard list, or the chosen carrier's list), for Denmark and for abroad; abroad it
     // is picked by the destination country's zone. Shipmondo's price (or, failing that, a generic
     // per-kg guess) only fills in for parcels the published list has no price for (heavier than
     // the list goes for that country and delivery choice).
-    const listed = listedPriceFor(draft, weight)
+    // The price list's price is PostNord's; another carrier costs it plus the shop's percent.
+    const listed = listedPriceFor(draft, weight, draft.carrierName ?? product.carrier.name)
     const purchasePrice = listed?.price ?? realQuote?.price ?? BASE_FEE + weight * (intl ? PER_KG_INTERNATIONAL : PER_KG_DOMESTIC)
     // A price-list price is charged to the customer exactly as published, with no markup. Until
     // 15 Dec 2026 that was only so inside Denmark: abroad the markup was added on top of the

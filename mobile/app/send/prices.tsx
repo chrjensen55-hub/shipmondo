@@ -8,6 +8,7 @@ import { Button } from '@/components/Button'
 import { PriceText } from '@/components/PriceText'
 import { useWizard, CARRIERS, SERVICE_POINT_LABEL } from '@/lib/wizard-context'
 import { useLocations } from '@/lib/location-context'
+import { carrierOffered, carrierPercents, deliveryOn } from '@/lib/locationRules'
 import { boxSizeFor, weightClasses } from '@/lib/carrierRates'
 import { formatKg, formatPrice, formatWeightRange } from '@/lib/format'
 import { localCountryName } from '@/lib/countryNames'
@@ -30,7 +31,8 @@ const optionKey = (option: PriceCheckOption) => `${option.carrier}|${option.deli
 // The prices come from the server (/api/price-check): the standard price list with the prices this
 // location has changed, the same as the review step is priced from. So the price shown here is the
 // price the customer pays. Outside Denmark no pickup point is sold, so the list then only has home
-// delivery and business.
+// delivery and business. PostNord's price is the price list's; the other carriers cost it plus the
+// percent the location has set for them.
 export default function PriceListStep() {
   const router = useRouter()
   const params = useLocalSearchParams<{ country?: string; weight?: string }>()
@@ -56,15 +58,16 @@ export default function PriceListStep() {
     let wanted = true
     setAnswer(null)
     setFailure(null)
-    // The prices this location has changed go along, so the list shows what this shop charges.
+    // The prices this location has changed go along, and what each carrier costs more than
+    // PostNord here, so the list shows what this shop charges.
     const changes = activeLocation.priceChanges
-    const body = { originCountry: 'DK', destinationCountry: country, weight, ...(changes && Object.keys(changes).length ? { priceChanges: changes } : {}) }
+    const body = { originCountry: 'DK', destinationCountry: country, weight, ...(changes && Object.keys(changes).length ? { priceChanges: changes } : {}), carrierPercent: carrierPercents(activeLocation) }
     api<PriceCheckResult>('/api/price-check', { method: 'POST', body: JSON.stringify(body) }).then(
       (result) => {
         if (!wanted) return
-        // Only the carriers this location offers, as on the first page.
-        const offered: string[] = CARRIERS.filter((c) => activeLocation.carriers[c.name] !== false).map((c) => c.name)
-        const options = result.options.filter((option) => offered.includes(option.carrier))
+        // Only the carriers this location offers, as on the first page, each with the delivery
+        // choices it is sold with here.
+        const options = result.options.filter((option) => carrierOffered(activeLocation, option.carrier) && deliveryOn(activeLocation, option.carrier, option.deliveryLocation))
         setAnswer({ options, reason: options.length ? undefined : (result.reason ?? 'no_carrier'), heaviest: result.heaviest })
       },
       (err) => {

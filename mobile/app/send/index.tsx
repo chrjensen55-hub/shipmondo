@@ -1,7 +1,8 @@
 import { useRouter } from 'expo-router'
 import { ActivityIndicator, Pressable, View, useWindowDimensions } from 'react-native'
 import { Check } from 'lucide-react-native'
-import { useWizard, CARRIERS, deliveryOptionsFor } from '@/lib/wizard-context'
+import { useWizard, CARRIERS, withDeliveryChoice } from '@/lib/wizard-context'
+import { carrierOffered, deliveriesFor } from '@/lib/locationRules'
 import { useLocations } from '@/lib/location-context'
 import { CarrierLogo } from '@/components/CarrierLogo'
 import { PriceCheckCard } from '@/components/PriceCheckCard'
@@ -28,17 +29,21 @@ export default function CarrierStep() {
   // The tapped logo is marked and shows a spinner at once; the next page opens a moment later.
   const tap = useTapOnce()
 
-  // A carrier turned off for this tablet's location never shows up here at all.
-  const carriers = CARRIERS.filter((c) => activeLocation.carriers[c.name] !== false)
+  // A carrier turned off for this tablet's location never shows up here at all, and neither does
+  // one with every delivery choice turned off.
+  const carriers = CARRIERS.filter((c) => carrierOffered(activeLocation, c.name))
 
   function select(name: string) {
     tap.run(name, () => {
-      // Switching to a carrier without the current delivery choice (e.g. Business → Bring) falls back to Home.
-      setDraft((d) => ({
-        ...d,
-        carrierName: name,
-        ...(deliveryOptionsFor(name).includes(d.deliveryLocation) ? {} : { deliveryLocation: 'home' as const }),
-      }))
+      // Switching to a carrier that is not sold here with the current delivery choice (e.g. Business
+      // → Bring, or a choice this location has turned off) falls back to Home, or to the first
+      // choice the carrier is sold with here.
+      setDraft((d) => {
+        const sold = deliveriesFor(activeLocation, name)
+        const next = { ...d, carrierName: name }
+        if (sold.includes(d.deliveryLocation) || !sold.length) return next
+        return withDeliveryChoice(next, sold.includes('home') ? 'home' : sold[0])
+      })
       router.push('/send/delivery')
     })
   }

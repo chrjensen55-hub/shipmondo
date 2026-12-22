@@ -13,12 +13,40 @@ import { useLocations } from '@/lib/location-context'
 import { ApiError } from '@/lib/api'
 import { fetchAgreements } from '@/lib/agreements'
 import { CONTENT_MAX_WIDTH, PADDED_MAX_WIDTH } from '@/lib/layout'
-import { CARRIER_NAMES, agreementWarning, priceChangeCount, sameSettings, withAgreementsFromShipmondo, withOwnAgreement, type AgreementStatuses, type CarrierName, type LocationConfig } from '@/lib/locationRules'
+import { TextField } from '@/components/TextField'
+import { SERVICE_POINT_LABEL } from '@/lib/carriers'
+import {
+  BASE_PRICE_CARRIER,
+  CARRIER_NAMES,
+  DELIVERY_CHOICES,
+  HIGHEST_CARRIER_PERCENT,
+  agreementWarning,
+  carrierHasDelivery,
+  carrierOffered,
+  carrierPercentOf,
+  deliveryOn,
+  priceChangeCount,
+  sameSettings,
+  withAgreementsFromShipmondo,
+  withCarrierPercent,
+  withDelivery,
+  withOwnAgreement,
+  type AgreementStatuses,
+  type CarrierName,
+  type LocationConfig,
+} from '@/lib/locationRules'
+import type { DeliveryLocation } from '@/lib/types'
 
 // Admin → Settings → Location. The list picks the location this tablet stands in. The editor sets,
 // for that location: which carriers the customers see, whether each carrier is booked on the
-// shop's own agreement or on Shipmondo's, and the prices. Nothing counts until Save is pressed,
+// shop's own agreement or on Shipmondo's, which delivery choices each carrier is sold with, what
+// each carrier costs compared with PostNord, and the prices. Nothing counts until Save is pressed,
 // except the agreement switches that are filled in from Shipmondo the first time (see askShipmondo).
+//
+// Delivery choices and percent (from version 1.15.0, owner's rules of 22 Dec 2026): under each
+// carrier are switches for pickup point, home and business. They start as every location was
+// before: on for each choice the carrier has (Bring and DAO have no business delivery). The price
+// list is PostNord's price; DAO, Bring and GLS cost it plus a percent, 10 to start with.
 //
 // Prices (from version 1.14.0, owner's rules of 22 Dec 2026): every shop starts with the same price
 // list, which lives on the server, and can change any price of it here (LocationPrices). Only the
@@ -54,7 +82,7 @@ export default function LocationScreen() {
           <Text className="-mt-1 text-sm text-muted">Pick the location this tablet stands in. That opens its carriers, agreements and prices.</Text>
           {locations.map((location) => {
             const active = location.id === activeLocationId
-            const carriersOn = CARRIER_NAMES.filter((name) => location.carriers[name]).length
+            const carriersOn = CARRIER_NAMES.filter((name) => carrierOffered(location, name)).length
             const ownAgreements = CARRIER_NAMES.filter((name) => location.ownAgreement?.[name])
             const ownPrices = priceChangeCount(location)
             return (
@@ -204,6 +232,9 @@ function LocationEditor({ saved, onClose }: { saved: LocationConfig; onClose: ()
             <Text className="text-sm text-muted">
               Own agreement on: parcels are booked on this shop&apos;s own agreement with the carrier, as it is set up in Shipmondo. Off: they are booked on Shipmondo&apos;s agreement.
             </Text>
+            <Text className="text-sm text-muted">
+              Under each carrier you choose what customers can ship with: pickup point, home and business. PostNord&apos;s price is the price list below. The other carriers cost that price plus their percent.
+            </Text>
           </View>
           <CheckLine check={check} onRetry={askAgain} />
           {CARRIER_NAMES.map((name) => (
@@ -213,8 +244,12 @@ function LocationEditor({ saved, onClose }: { saved: LocationConfig; onClose: ()
               shown={draft.carriers[name]}
               ownAgreement={draft.ownAgreement?.[name]}
               check={check}
+              deliveries={DELIVERY_CHOICES.filter((choice) => deliveryOn(draft, name, choice))}
+              percent={carrierPercentOf(draft, name)}
               onShown={(shown) => setDraft((current) => ({ ...current, carriers: { ...current.carriers, [name]: shown } }))}
               onOwnAgreement={(own) => setDraft((current) => withOwnAgreement(current, name, own))}
+              onDelivery={(choice, on) => setDraft((current) => withDelivery(current, name, choice, on))}
+              onPercent={(percent) => setDraft((current) => withCarrierPercent(current, name, percent))}
             />
           ))}
         </View>
@@ -265,20 +300,33 @@ function CheckLine({ check, onRetry }: { check: Check; onRetry: () => void }) {
   )
 }
 
+// What the three delivery choices are called on this screen.
+const DELIVERY_NAME: Record<DeliveryLocation, string> = { service_point: 'Pickup point', home: 'Home delivery', business: 'Business' }
+
 function CarrierCard({
   name,
   shown,
   ownAgreement,
   check,
+  deliveries,
+  percent,
   onShown,
   onOwnAgreement,
+  onDelivery,
+  onPercent,
 }: {
   name: CarrierName
   shown: boolean
   ownAgreement: boolean | undefined
   check: Check
+  // The delivery choices that are on for this carrier at this location.
+  deliveries: DeliveryLocation[]
+  // What the carrier costs more than PostNord, in percent.
+  percent: number
   onShown: (shown: boolean) => void
   onOwnAgreement: (own: boolean) => void
+  onDelivery: (choice: DeliveryLocation, on: boolean) => void
+  onPercent: (percent: number) => void
 }) {
   const answer = check.state === 'done' ? check.statuses[name] : undefined
   const warning = agreementWarning(ownAgreement, answer)
@@ -293,7 +341,13 @@ function CarrierCard({
       <View className="flex-row items-center gap-3 px-4 py-3">
         <CarrierLogo name={name} size={40} />
         <View className="flex-1">
-          <Toggle label={name} hint={shown ? 'Customers can choose it' : 'Hidden from customers'} value={shown} onChange={onShown} accessibilityLabel={`${name}, shown to customers`} />
+          <Toggle
+            label={name}
+            hint={!shown ? 'Hidden from customers' : deliveries.length ? 'Customers can choose it' : 'Not shown to customers: no delivery choice is on'}
+            value={shown}
+            onChange={onShown}
+            accessibilityLabel={`${name}, shown to customers`}
+          />
         </View>
       </View>
       <View className="gap-2 border-t border-line px-4 py-3">
@@ -316,6 +370,62 @@ function CarrierCard({
             </Text>
           </View>
         ) : null}
+      </View>
+
+      {/* What customers can ship with at this location. A choice the carrier does not have stays off. */}
+      <View className="gap-1 border-t border-line px-4 py-3">
+        <Text className="text-sm font-bold text-ink">Customers can ship with</Text>
+        {DELIVERY_CHOICES.map((choice) => {
+          const has = carrierHasDelivery(name, choice)
+          // The carrier's own name for its pickup point, when it has one ("Pickup point (daoSHOP)").
+          const ownName = SERVICE_POINT_LABEL[name]
+          const label = choice === 'service_point' && ownName && !/pickup point/i.test(ownName) ? `${DELIVERY_NAME[choice]} (${ownName})` : DELIVERY_NAME[choice]
+          return (
+            <Toggle
+              key={choice}
+              label={label}
+              hint={has ? undefined : `${name} has no ${DELIVERY_NAME[choice].toLowerCase()} delivery in this app.`}
+              value={deliveries.includes(choice)}
+              disabled={!has}
+              onChange={(on) => onDelivery(choice, on)}
+              accessibilityLabel={`${name}, ${DELIVERY_NAME[choice]}`}
+            />
+          )
+        })}
+        {shown && deliveries.length === 0 ? (
+          <View className="flex-row items-start gap-2 rounded-sm bg-error-bg p-3" accessibilityRole="alert">
+            <TriangleAlert size={18} color="#a33b2e" />
+            <Text className="flex-1 text-sm font-medium text-error">
+              No delivery choice is on, so customers cannot choose {name}. Turn one on, or turn {name} off.
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      {/* The price list is PostNord's price. Every other carrier costs it plus a percent. */}
+      <View className="gap-1.5 border-t border-line px-4 py-3">
+        <Text className="text-sm font-bold text-ink">Price</Text>
+        {name === BASE_PRICE_CARRIER ? (
+          <Text className="text-sm text-muted">PostNord&apos;s price is the price list (see Prices below). The other carriers cost that price plus their percent.</Text>
+        ) : (
+          <>
+            <View className="sm:w-1/2">
+              <TextField
+                label={`${name}: percent on top of the PostNord price`}
+                accessibilityLabel={`${name}, percent on top of the PostNord price`}
+                keyboardType="number-pad"
+                maxLength={3}
+                value={String(percent)}
+                onChangeText={(text: string) => onPercent(Math.min(HIGHEST_CARRIER_PERCENT, Number(text.replace(/[^0-9]/g, '')) || 0))}
+              />
+            </View>
+            <Text className="text-sm text-muted">
+              {percent > 0
+                ? `${name} costs ${percent} % more than PostNord. Where PostNord costs 100 DKK, ${name} costs ${Math.round(100 + percent)} DKK.`
+                : `0 means ${name} costs the same as PostNord.`}
+            </Text>
+          </>
+        )}
       </View>
     </View>
   )

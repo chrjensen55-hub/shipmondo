@@ -1,4 +1,4 @@
-import { sharedPriceFor, type PriceChanges } from './priceList'
+import { carrierPercentFor, sharedPriceFor, withCarrierPercent, type CarrierPercent, type PriceChanges } from './priceList'
 
 export type DeliveryLocation = 'home' | 'service_point' | 'business'
 export type BoxSize = { length: number; width: number; height: number }
@@ -57,7 +57,8 @@ export function isDomestic(originCountry: string, destinationCountry: string): b
 // Where a price came from in the price list: the Denmark list or the abroad list (with its zone),
 // and the weight class. The review step shows it under the price. `shared` marks a price from the
 // one price list every shop uses from app version 1.14.0 (src/lib/priceList.ts); it has no zone.
-export type PriceListMatch = { price: number; area: 'denmark' | 'abroad'; zone?: IntlZone; maxWeight: number; shared?: true }
+// `percent` is the carrier's percent on top of the shared list's price, when there is one (app 1.15.0 and later).
+export type PriceListMatch = { price: number; area: 'denmark' | 'abroad'; zone?: IntlZone; maxWeight: number; shared?: true; percent?: number }
 
 /**
  * The price list entry for this route/location/weight, or undefined when the list has no price for
@@ -85,9 +86,9 @@ export function priceListMatch(originCountry: string, destinationCountry: string
 }
 
 /** What a quote says about where its price came from: the price list entry, or that the price list has none. */
-export function priceListNote(match: PriceListMatch | undefined): { priceList: { area: 'denmark' | 'abroad'; zone?: IntlZone; maxWeight: number; shared?: true } } | { offPriceList: true } {
+export function priceListNote(match: PriceListMatch | undefined): { priceList: { area: 'denmark' | 'abroad'; zone?: IntlZone; maxWeight: number; shared?: true; percent?: number } } | { offPriceList: true } {
   if (!match) return { offPriceList: true }
-  return { priceList: { area: match.area, ...(match.zone ? { zone: match.zone } : {}), maxWeight: match.maxWeight, ...(match.shared ? { shared: true as const } : {}) } }
+  return { priceList: { area: match.area, ...(match.zone ? { zone: match.zone } : {}), maxWeight: match.maxWeight, ...(match.shared ? { shared: true as const } : {}), ...(match.percent ? { percent: match.percent } : {}) } }
 }
 
 // What a price or booking request says about which price list to use.
@@ -98,6 +99,9 @@ export type PriceListChoice = {
   priceList?: 'shared'
   // The prices the shop has changed on its tablet, with the shared list (see src/lib/priceList.ts).
   priceChanges?: PriceChanges
+  // What each carrier costs more than the shared list's price, in percent (app 1.15.0 and later).
+  carrierPercent?: CarrierPercent
+  carrierName?: string
   locationRates?: DomesticBracket[]
   locationAbroadRates?: IntlBracket[]
 }
@@ -106,18 +110,23 @@ export type PriceListChoice = {
  * The price list entry for a request, or undefined when the price list has no price for it.
  *
  * A request with `priceList: 'shared'` (tablet app 1.14.0 and later) is priced from the price list
- * every shop starts with (src/lib/priceList.ts): the same price for every carrier, one price for a
- * pickup point and one for an address. `priceChanges` are the prices the shop has changed on its
- * tablet; they are used instead of the standard prices. The older location lists play no part.
+ * every shop starts with (src/lib/priceList.ts): one price for a pickup point and one for an
+ * address. `priceChanges` are the prices the shop has changed on its tablet; they are used instead
+ * of the standard prices. The older location lists play no part. The list's price is PostNord's;
+ * `carrierPercent` (app 1.15.0 and later) is what each other carrier costs more, and `carrier`
+ * says whose price is asked for (the request's own carrier when it is left out). Without
+ * `carrierPercent` the price is the same for every carrier, as in 1.14.
  *
  * Every other request (tablets on an app version before 1.14.0, and the website's own wizard) is
  * priced as before: from the location's lists the tablet sent, or the defaults in this file.
  */
-export function listedPriceFor(request: PriceListChoice, weightKg: number): PriceListMatch | undefined {
+export function listedPriceFor(request: PriceListChoice, weightKg: number, carrier?: string): PriceListMatch | undefined {
   if (request.priceList === 'shared') {
     const shared = sharedPriceFor(request.originCountry, request.destinationCountry, request.deliveryLocation, weightKg, request.priceChanges)
     if (!shared) return undefined
-    return { price: shared.price, area: request.destinationCountry === request.originCountry ? 'denmark' : 'abroad', maxWeight: shared.maxWeight, shared: true }
+    // The list's price is PostNord's. Another carrier costs it plus the percent the shop has set.
+    const percent = carrierPercentFor(request.carrierPercent, carrier ?? request.carrierName)
+    return { price: withCarrierPercent(shared.price, percent), area: request.destinationCountry === request.originCountry ? 'denmark' : 'abroad', maxWeight: shared.maxWeight, shared: true, ...(percent ? { percent } : {}) }
   }
   return priceListMatch(request.originCountry, request.destinationCountry, request.deliveryLocation, weightKg, request.locationRates, request.locationAbroadRates)
 }

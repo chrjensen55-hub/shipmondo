@@ -5,7 +5,7 @@ import { HEAVIEST_35_KG_COUNTRIES, HEAVIEST_PICKUP_POINT_KG, boxSizeFor as appBo
 import { DELIVERY_OPTIONS } from '../../mobile/src/lib/carriers'
 import { formatKg, formatPrice, formatWeightRange } from '../../mobile/src/lib/format'
 import { boxSizeFor, listedPriceFor, priceListNote, type DeliveryLocation } from './carrierRates'
-import { NORDIC_WEIGHTS, PRICE_GROUPS, WORLD_WEIGHTS, heaviestSharedWeight, priceCell, priceGroupFor, priceListSections, sharedPriceFor, shownWeights, wholeKroner } from './priceList'
+import { NORDIC_WEIGHTS, PRICE_GROUPS, WORLD_WEIGHTS, carrierPercentFor, heaviestSharedWeight, priceCell, priceGroupFor, priceListSections, sharedPriceFor, shownWeights, wholeKroner, withCarrierPercent } from './priceList'
 import { CARRIER_DELIVERY_CHOICES, priceCheckResult } from './priceCheck'
 import { countries, volumetricWeight } from './shipping'
 import { parsePriceCheckRequest, parseQuoteRequest } from './validation'
@@ -392,6 +392,83 @@ describe("a shop's own prices", () => {
     for (const wrong of [99.5, 0, -1]) {
       const parsed = parsePriceCheckRequest({ destinationCountry: 'DK', weight: 1, priceChanges: { 'denmark|home|1': wrong } })
       expect(parsed.ok ? [] : parsed.problems.map((problem) => problem.path)).toEqual(['priceChanges.denmark|home|1'])
+    }
+  })
+})
+
+describe('the percent a carrier costs more than PostNord (app 1.15.0 and later)', () => {
+  const everyone = () => true
+  // What a tablet sends when its location has changed nothing: 10 % for the three other carriers.
+  const percents = { DAO: 10, Bring: 10, GLS: 10 }
+  const pricesOf = (options: { carrier: string; price: number }[], carrier: string) => options.filter((o) => o.carrier === carrier).map((o) => o.price)
+
+  it('adds the percent in whole kroner, and 50 øre goes up', () => {
+    // 83 + 10 % = 91,30. 113 + 10 % = 124,30. 85 + 10 % = 93,50. 203 + 10 % = 223,30.
+    expect([83, 113, 85, 203].map((price) => withCarrierPercent(price, 10))).toEqual([91, 124, 94, 223])
+    expect(withCarrierPercent(113, 0)).toBe(113)
+    expect(withCarrierPercent(83, 7.5)).toBe(89)
+    expect(withCarrierPercent(100, 25)).toBe(125)
+  })
+
+  it('finds the percent of a carrier by its name, however Shipmondo writes it', () => {
+    expect(carrierPercentFor({ DAO: 10, GLS: 5 }, 'DAO')).toBe(10)
+    expect(carrierPercentFor({ DAO: 10, GLS: 5 }, 'dao')).toBe(10)
+    expect(carrierPercentFor({ DAO: 10, GLS: 5 }, 'GLS')).toBe(5)
+    expect(carrierPercentFor({ DAO: 10, GLS: 5 }, 'PostNord')).toBe(0)
+    expect(carrierPercentFor({ DAO: 0 }, 'DAO')).toBe(0)
+    expect(carrierPercentFor(undefined, 'DAO')).toBe(0)
+    expect(carrierPercentFor({ DAO: 10 }, undefined)).toBe(0)
+  })
+
+  it('makes DAO, Bring and GLS cost the PostNord price plus their percent in the price check', () => {
+    const { options } = priceCheckResult('DK', 'DK', 1, everyone, undefined, percents)
+    expect(pricesOf(options, 'PostNord')).toEqual([83, 113, 113])
+    expect(pricesOf(options, 'DAO')).toEqual([91, 124])
+    expect(pricesOf(options, 'Bring')).toEqual([91, 124])
+    expect(pricesOf(options, 'GLS')).toEqual([91, 124, 124])
+    // Abroad: Germany, 5 kg, home and business.
+    const germany = priceCheckResult('DK', 'DE', 5, everyone, undefined, percents).options
+    expect(pricesOf(germany, 'PostNord')).toEqual([203, 203])
+    expect(pricesOf(germany, 'GLS')).toEqual([223, 223])
+  })
+
+  it('takes each carrier at its own percent, and 0 is the PostNord price', () => {
+    const { options } = priceCheckResult('DK', 'DK', 1, everyone, undefined, { DAO: 0, Bring: 25, GLS: 10 })
+    expect(pricesOf(options, 'DAO')).toEqual([83, 113])
+    expect(pricesOf(options, 'Bring')).toEqual([104, 141])
+    expect(pricesOf(options, 'GLS')).toEqual([91, 124, 124])
+  })
+
+  it('charges every carrier the same when the tablet sends no percents (app 1.14)', () => {
+    const { options } = priceCheckResult('DK', 'DK', 1, everyone)
+    for (const carrier of ['DAO', 'Bring', 'GLS']) expect(pricesOf(options, carrier).slice(0, 2)).toEqual([83, 113])
+  })
+
+  it("adds the percent to the shop's own price where the shop has changed one", () => {
+    const changes = { [priceCell('denmark', 'home', 1)]: 99 }
+    const { options } = priceCheckResult('DK', 'DK', 1, everyone, changes, percents)
+    expect(pricesOf(options, 'PostNord')).toEqual([83, 99, 99])
+    // 99 + 10 % = 108,90.
+    expect(pricesOf(options, 'GLS')).toEqual([91, 109, 109])
+  })
+
+  it('prices a request for a carrier the same way as the price check, and says which percent was added', () => {
+    const request = { originCountry: 'DK', destinationCountry: 'DK', deliveryLocation: 'home' as const, priceList: 'shared' as const, carrierPercent: percents }
+    expect(listedPriceFor({ ...request, carrierName: 'GLS' }, 1)).toEqual({ price: 124, area: 'denmark', maxWeight: 1, shared: true, percent: 10 })
+    expect(listedPriceFor({ ...request, carrierName: 'PostNord' }, 1)).toEqual({ price: 113, area: 'denmark', maxWeight: 1, shared: true })
+    // The carrier of a quote counts before the carrier of the request.
+    expect(listedPriceFor({ ...request, carrierName: 'PostNord' }, 1, 'dao')?.price).toBe(124)
+    expect(priceListNote(listedPriceFor({ ...request, carrierName: 'GLS' }, 1))).toEqual({ priceList: { area: 'denmark', maxWeight: 1, shared: true, percent: 10 } })
+    // An older app version's request has no shared list: a percent sent along by mistake changes nothing.
+    expect(listedPriceFor({ originCountry: 'DK', destinationCountry: 'DK', deliveryLocation: 'home', carrierName: 'GLS', carrierPercent: percents }, 1)?.price).toBe(119)
+  })
+
+  it('accepts a percent from 0 to 500 in a request, and nothing else', () => {
+    expect(parsePriceCheckRequest({ destinationCountry: 'DK', weight: 1, carrierPercent: { DAO: 10, Bring: 0, GLS: 12.5 } }).ok).toBe(true)
+    expect(parsePriceCheckRequest({ destinationCountry: 'DK', weight: 1, carrierPercent: {} }).ok).toBe(true)
+    for (const wrong of [-1, 501, '10']) {
+      const parsed = parsePriceCheckRequest({ destinationCountry: 'DK', weight: 1, carrierPercent: { GLS: wrong } })
+      expect(parsed.ok ? [] : parsed.problems.map((problem) => problem.path)).toEqual(['carrierPercent.GLS'])
     }
   })
 })

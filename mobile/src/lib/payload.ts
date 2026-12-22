@@ -21,11 +21,13 @@ function tidyAddress(address: Address): Address {
 }
 
 // A price depends on the route, the parcels and the two addresses. Customs lines play no part.
-// `priceList: 'shared'` asks the server for the price list every shop starts with: the same price
-// for every carrier (from version 1.14.0). `priceChanges` are the prices this location has changed
-// in it; they go along only when there are any. The location's price lists of earlier versions are
-// not sent any more. The agreement choice goes along only when the location has made one for this
-// carrier.
+// `priceList: 'shared'` asks the server for the price list every shop starts with (from version
+// 1.14.0). `priceChanges` are the prices this location has changed in it; they go along only when
+// there are any. `carrierPercent` is what each carrier costs more than that list, which holds
+// PostNord's prices (from version 1.15.0): it always goes along, because a request without it is
+// priced as in 1.14, the same for every carrier. The location's price lists of earlier versions
+// are not sent any more. The agreement choice goes along only when the location has made one for
+// this carrier.
 export function quotePayload(draft: ShipmentDraft) {
   return {
     originCountry: draft.originCountry,
@@ -39,6 +41,7 @@ export function quotePayload(draft: ShipmentDraft) {
     parcels: draft.parcels,
     priceList: 'shared' as const,
     ...(draft.priceChanges && Object.keys(draft.priceChanges).length ? { priceChanges: draft.priceChanges } : {}),
+    carrierPercent: draft.carrierPercent ?? {},
     ...(typeof draft.ownAgreement === 'boolean' ? { ownAgreement: draft.ownAgreement } : {}),
   }
 }

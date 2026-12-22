@@ -4,7 +4,9 @@ import { Text, View } from 'react-native'
 import { Button } from '@/components/Button'
 import { WizardScreen } from '@/components/WizardScreen'
 import { AddressForm } from '@/components/AddressForm'
-import { useWizard } from '@/lib/wizard-context'
+import { useWizard, withDeliveryChoice } from '@/lib/wizard-context'
+import { useLocations } from '@/lib/location-context'
+import { deliveriesFor } from '@/lib/locationRules'
 import { addressProblems } from '@/lib/addressRules'
 import { addressHint, explainError } from '@/lib/problems'
 import { quotePayload } from '@/lib/payload'
@@ -20,6 +22,7 @@ const recipientImage = require('../../assets/images/recipient-step.png')
 export default function RecipientStep() {
   const router = useRouter()
   const { draft, setDraft, setQuotes, setNeedsCustoms } = useWizard()
+  const { activeLocation } = useLocations()
   const tr = useLang()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -50,8 +53,11 @@ export default function RecipientStep() {
   const problems = addressProblems(draft.recipient, { companyRequired: draft.deliveryLocation === 'business' })
   const valid = problems.length === 0
   // No carrier is sold with a pickup point outside Denmark. The delivery was chosen before the
-  // country, so it is said here, with one tap to change to home delivery.
+  // country, so it is said here, with one tap to change to delivery to an address: home delivery,
+  // or business when this location does not sell the carrier with home delivery. A carrier that is
+  // only sold with a pickup point here has nothing to change to; the notice then says so.
   const pickupAbroad = draft.deliveryLocation === 'service_point' && draft.destinationCountry !== 'DK'
+  const addressChoice = deliveriesFor(activeLocation, draft.carrierName).find((choice) => choice !== 'service_point')
 
   async function getQuote() {
     setLoading(true)
@@ -85,17 +91,19 @@ export default function RecipientStep() {
       continueLabel={loading ? tr.checkingRate : tr.continueAction}
       continueDisabled={!valid || loading || pickupAbroad}
       continueLoading={loading}
-      continueHint={pickupAbroad ? tr.pickupOnlyDenmarkHint : addressHint(problems, tr)}
+      continueHint={pickupAbroad ? (addressChoice === 'home' ? tr.pickupOnlyDenmarkHint : addressChoice ? tr.pickupOnlyDenmarkHintBusiness : tr.pickupOnlyDenmarkHintCarrier) : addressHint(problems, tr)}
       error={error}
     >
       {pickupAbroad ? (
         <View className="gap-3 rounded-sm bg-error-bg p-3.5">
           <Text className="text-sm font-medium text-error sm:text-base" accessibilityRole="alert">
-            {tr.pickupOnlyDenmark}
+            {addressChoice ? tr.pickupOnlyDenmark : `${tr.pickupOnlyDenmarkShort} ${tr.pickupOnlyDenmarkHintCarrier}`}
           </Text>
-          <View className="self-start">
-            <Button label={tr.switchToHomeDelivery} variant="secondary" onPress={() => setDraft((d) => ({ ...d, deliveryLocation: 'home' }))} />
-          </View>
+          {addressChoice ? (
+            <View className="self-start">
+              <Button label={addressChoice === 'home' ? tr.switchToHomeDelivery : tr.switchToBusinessDelivery} variant="secondary" onPress={() => setDraft((d) => withDeliveryChoice(d, addressChoice))} />
+            </View>
+          ) : null}
         </View>
       ) : null}
       <AddressForm

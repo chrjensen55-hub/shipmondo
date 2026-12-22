@@ -14,7 +14,7 @@ vi.mock('./client', () => ({
 
 // Loaded inside each test, after the stand-ins above are in place.
 const getLiveQuotes = async (input: ReturnType<typeof draft>) => (await import('./quotes')).getLiveQuotes(input)
-const getPriceCheck = async (country: string, kg: number, changes?: Record<string, number>) => (await import('./quotes')).getPriceCheck('DK', country, kg, changes)
+const getPriceCheck = async (country: string, kg: number, changes?: Record<string, number>, percents?: Record<string, number>) => (await import('./quotes')).getPriceCheck('DK', country, kg, changes, percents)
 
 // A product of another carrier, for the price check. `servicePoint` marks a pickup point product.
 function productOf(carrier: { code: string; name: string }, code: string, receiver: string, servicePoint = false): ShipmondoProduct {
@@ -149,6 +149,27 @@ describe('live prices from the shared price list (app 1.14.0 and later)', () => 
     // Another weight class keeps the standard price.
     const [standard] = await getLiveQuotes(draft('DK', 2, { length: 32, width: 25, height: 12 }, { ...shared, priceChanges: { 'denmark|home|1': 99 } }))
     expect(standard.customerPrice).toBe(133)
+  })
+
+  it("adds the shop's percent for a carrier that is not PostNord (app 1.15.0 and later)", async () => {
+    post.mockResolvedValue([])
+    const percents = { DAO: 10, Bring: 10, GLS: 10 }
+    listProducts.mockResolvedValue([product('GLSDK_HD', 'DK')])
+    const [gls] = await getLiveQuotes(draft('DK', 1, SMALL, { ...shared, carrierPercent: percents }))
+    // 113 + 10 % = 124,30.
+    expect(gls.customerPrice).toBe(124)
+    expect(gls.metadata.priceList).toEqual({ area: 'denmark', maxWeight: 1, shared: true, percent: 10 })
+    // On the shop's own price too: 99 + 10 % = 108,90.
+    const [own] = await getLiveQuotes(draft('DK', 1, SMALL, { ...shared, carrierPercent: percents, priceChanges: { 'denmark|home|1': 99 } }))
+    expect(own.customerPrice).toBe(109)
+    // 0 is the PostNord price.
+    const [same] = await getLiveQuotes(draft('DK', 1, SMALL, { ...shared, carrierPercent: { GLS: 0 } }))
+    expect(same.customerPrice).toBe(113)
+    // PostNord itself is the price list.
+    listProducts.mockResolvedValue([productOf(POSTNORD, 'PDK_MH', 'DK')])
+    const [postnord] = await getLiveQuotes(draft('DK', 1, SMALL, { ...shared, carrierName: 'PostNord', carrierPercent: percents }))
+    expect(postnord.customerPrice).toBe(113)
+    expect(postnord.metadata.priceList).toEqual({ area: 'denmark', maxWeight: 1, shared: true })
   })
 
   it('gives no price for a pickup point outside Denmark, not even the carrier\'s own price', async () => {

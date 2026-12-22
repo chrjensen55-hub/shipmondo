@@ -2,9 +2,18 @@ import { describe, expect, it } from 'vitest'
 // The tablet app's rules for a shop location. The file has no React Native code in it, so it can
 // be checked here together with what the server does with the result.
 import {
+  DEFAULT_CARRIER_PERCENT,
   abroadPriceProblems,
   abroadRatesFor,
   agreementWarning,
+  carrierHasDelivery,
+  carrierOffered,
+  carrierPercentOf,
+  carrierPercents,
+  deliveriesFor,
+  deliveryOn,
+  withCarrierPercent,
+  withDelivery,
   hasOwnAbroadRates,
   hasOwnRates,
   normalizeLocation,
@@ -28,7 +37,8 @@ import {
 } from '../../mobile/src/lib/locationRules'
 import { DEFAULT_ABROAD_RATES, cloneAbroadRates } from '../../mobile/src/lib/abroadRates'
 import { bookingPayload, quotePayload } from '../../mobile/src/lib/payload'
-import type { ShipmentDraft } from '../../mobile/src/lib/types'
+import { DELIVERY_OPTIONS } from '../../mobile/src/lib/carriers'
+import type { DeliveryLocation, ShipmentDraft } from '../../mobile/src/lib/types'
 import { parseQuoteRequest } from './validation'
 import { listedPriceFor, rateForWeight } from './carrierRates'
 import { priceCell as serverPriceCell, priceGroupFor } from './priceList'
@@ -436,5 +446,156 @@ describe('saved data', () => {
     expect(sameSettings(fallback, withOwnAbroadRates(fallback, 'GLS'))).toBe(false)
     // Typing a price and typing the old one back is not a change.
     expect(sameSettings(fallback, withAbroadPrice(withAbroadPrice(fallback, 'standard', 0, 'greenland', 500), 'standard', 0, 'greenland', 487))).toBe(true)
+  })
+})
+
+describe('delivery choices and the percent of each carrier (version 1.15.0)', () => {
+  const address = (country: string) => ({ fullName: 'Anna Jensen', address1: 'Borups Allé 1', postalCode: '2200', city: 'København N', country, email: 'anna@example.dk', phone: '+45 33257725' })
+  // The draft as the app makes it: with the active location's own prices and percents.
+  const draftOf = (shop: LocationConfig, carrierName: string, deliveryLocation: DeliveryLocation = 'home', destinationCountry = 'DK', weight = 1): ShipmentDraft => ({
+    originCountry: 'DK',
+    originPostalCode: '2200',
+    destinationCountry,
+    destinationPostalCode: '10115',
+    carrierName,
+    deliveryLocation,
+    sender: address('DK'),
+    recipient: address(destinationCountry),
+    parcels: [{ id: 'parcel-1', weight, length: 30, width: 20, height: 8 }],
+    contentsType: 'GOODS',
+    items: [],
+    priceChanges: shop.priceChanges,
+    carrierPercent: carrierPercents(shop),
+  })
+  // The price the server charges for what the tablet sends.
+  const charged = (shop: LocationConfig, carrierName: string, deliveryLocation: DeliveryLocation = 'home', destinationCountry = 'DK', weight = 1) => {
+    const parsed = parseQuoteRequest(quotePayload(draftOf(shop, carrierName, deliveryLocation, destinationCountry, weight)))
+    if (!parsed.ok) throw new Error(`the request was refused: ${JSON.stringify(parsed.problems)}`)
+    return listedPriceFor(parsed.data, weight)?.price
+  }
+  const CARRIERS = ['DAO', 'Bring', 'PostNord', 'GLS'] as const
+
+  it('starts every location with the delivery choices every location had before', () => {
+    const shop = location()
+    expect(deliveriesFor(shop, 'PostNord')).toEqual(['service_point', 'home', 'business'])
+    expect(deliveriesFor(shop, 'GLS')).toEqual(['service_point', 'home', 'business'])
+    expect(deliveriesFor(shop, 'Bring')).toEqual(['service_point', 'home'])
+    expect(deliveriesFor(shop, 'DAO')).toEqual(['service_point', 'home'])
+    for (const carrier of CARRIERS) {
+      expect([carrier, deliveriesFor(shop, carrier)]).toEqual([carrier, DELIVERY_OPTIONS[carrier]])
+      expect(carrierOffered(shop, carrier)).toBe(true)
+    }
+    expect(shop.deliveries).toBeUndefined()
+  })
+
+  it('turns one delivery choice of one carrier off, and on again', () => {
+    const off = withDelivery(location(), 'GLS', 'business', false)
+    expect(deliveriesFor(off, 'GLS')).toEqual(['service_point', 'home'])
+    expect(deliveryOn(off, 'GLS', 'business')).toBe(false)
+    // The other carriers, and the other choices of the same carrier, stay as they were.
+    expect(deliveriesFor(off, 'PostNord')).toEqual(['service_point', 'home', 'business'])
+    expect(sameSettings(off, location())).toBe(false)
+    const on = withDelivery(off, 'GLS', 'business', true)
+    expect(deliveriesFor(on, 'GLS')).toEqual(['service_point', 'home', 'business'])
+    // A choice turned on again is the same as one nobody touched: nothing to save.
+    expect(sameSettings(on, location())).toBe(true)
+  })
+
+  it('never offers a choice the carrier does not have', () => {
+    expect(carrierHasDelivery('Bring', 'business')).toBe(false)
+    expect(carrierHasDelivery('DAO', 'business')).toBe(false)
+    const tried = withDelivery(location(), 'DAO', 'business', true)
+    expect(deliveryOn(tried, 'DAO', 'business')).toBe(false)
+    expect(deliveriesFor(tried, 'DAO')).toEqual(['service_point', 'home'])
+    expect(normalizeLocation(JSON.parse(JSON.stringify(tried)), location()).deliveries).toBeUndefined()
+  })
+
+  it('leaves out a carrier with every delivery choice off, like a carrier that is turned off', () => {
+    let shop = withDelivery(location(), 'DAO', 'service_point', false)
+    expect(carrierOffered(shop, 'DAO')).toBe(true)
+    shop = withDelivery(shop, 'DAO', 'home', false)
+    expect(deliveriesFor(shop, 'DAO')).toEqual([])
+    expect(carrierOffered(shop, 'DAO')).toBe(false)
+    expect(carrierOffered(shop, 'Bring')).toBe(true)
+    expect(carrierOffered(location({ carriers: { DAO: false, Bring: true, PostNord: true, GLS: true } }), 'DAO')).toBe(false)
+  })
+
+  it('starts DAO, Bring and GLS at 10 % on top of the PostNord price', () => {
+    const shop = location()
+    expect(DEFAULT_CARRIER_PERCENT).toEqual({ DAO: 10, Bring: 10, PostNord: 0, GLS: 10 })
+    expect(CARRIERS.map((carrier) => carrierPercentOf(shop, carrier))).toEqual([10, 10, 0, 10])
+    expect(carrierPercents(shop)).toEqual({ DAO: 10, Bring: 10, GLS: 10 })
+    expect(shop.carrierPercent).toBeUndefined()
+    // Denmark, 1 kg: the price list says 83 for a pickup point and 113 for home and business.
+    expect([charged(shop, 'PostNord', 'service_point'), charged(shop, 'PostNord'), charged(shop, 'PostNord', 'business')]).toEqual([83, 113, 113])
+    expect([charged(shop, 'GLS', 'service_point'), charged(shop, 'GLS'), charged(shop, 'GLS', 'business')]).toEqual([91, 124, 124])
+    expect([charged(shop, 'DAO', 'service_point'), charged(shop, 'DAO'), charged(shop, 'Bring')]).toEqual([91, 124, 124])
+    // Germany, 5 kg: 203 on the price list.
+    expect([charged(shop, 'PostNord', 'home', 'DE', 5), charged(shop, 'GLS', 'home', 'DE', 5)]).toEqual([203, 223])
+  })
+
+  it('charges the percent a location has typed, and 0 is the PostNord price', () => {
+    const same = withCarrierPercent(location(), 'DAO', 0)
+    expect(carrierPercentOf(same, 'DAO')).toBe(0)
+    expect(charged(same, 'DAO')).toBe(113)
+    // The other carriers keep their percent.
+    expect(charged(same, 'GLS')).toBe(124)
+    const dearer = withCarrierPercent(location(), 'Bring', 25)
+    expect(carrierPercents(dearer)).toEqual({ DAO: 10, Bring: 25, GLS: 10 })
+    // 113 + 25 % = 141,25.
+    expect(charged(dearer, 'Bring')).toBe(141)
+    // PostNord is the price list itself: it has no percent.
+    const postnord = withCarrierPercent(location(), 'PostNord', 20)
+    expect(carrierPercentOf(postnord, 'PostNord')).toBe(0)
+    expect(charged(postnord, 'PostNord')).toBe(113)
+    // Anything that is not a percent from 0 to 500 counts as 0.
+    for (const wrong of [-5, 900, Number.NaN]) expect(carrierPercentOf(withCarrierPercent(location(), 'GLS', wrong), 'GLS')).toBe(0)
+  })
+
+  it("adds the percent to the location's own price too", () => {
+    const shop = withPriceChange(location(), priceCell('denmark', 'home', 1), 99)
+    expect(charged(shop, 'PostNord')).toBe(99)
+    // 99 + 10 % = 108,90.
+    expect(charged(shop, 'GLS')).toBe(109)
+  })
+
+  it('sends the percents with every request, so the server does not price it like version 1.14', () => {
+    const shop = location()
+    for (const payload of [quotePayload(draftOf(shop, 'GLS')), bookingPayload(draftOf(shop, 'GLS'), false, 'key-12345678')]) {
+      expect(payload.carrierPercent).toEqual({ DAO: 10, Bring: 10, GLS: 10 })
+      expect(payload.priceList).toBe('shared')
+    }
+    // Also when every percent is 0: the server then gets 0, not nothing.
+    let none = location()
+    for (const carrier of ['DAO', 'Bring', 'GLS'] as const) none = withCarrierPercent(none, carrier, 0)
+    expect(quotePayload(draftOf(none, 'GLS')).carrierPercent).toEqual({ DAO: 0, Bring: 0, GLS: 0 })
+    expect(charged(none, 'GLS')).toBe(113)
+  })
+
+  it('reads both back as they were saved, and gives a location of an earlier version the standard', () => {
+    const fallback = location()
+    let shop = withDelivery(location(), 'GLS', 'business', false)
+    shop = withCarrierPercent(shop, 'DAO', 0)
+    const read = normalizeLocation(JSON.parse(JSON.stringify(shop)), fallback)
+    expect(read.deliveries).toEqual({ GLS: { business: false } })
+    expect(read.carrierPercent).toEqual({ DAO: 0 })
+    expect(sameSettings(read, shop)).toBe(true)
+    // Anything that is not a switch or a percent is dropped.
+    const broken = normalizeLocation(JSON.parse(JSON.stringify({ ...location(), deliveries: { GLS: { home: 'no', business: false }, Other: { home: false } }, carrierPercent: { DAO: 'ten', Bring: -4, GLS: 15, PostNord: 30 } })), fallback)
+    expect(broken.deliveries).toEqual({ GLS: { business: false } })
+    expect(broken.carrierPercent).toEqual({ GLS: 15 })
+    // A location saved by version 1.14 has neither.
+    const old = normalizeLocation(JSON.parse(JSON.stringify(location())), fallback)
+    expect(old.deliveries).toBeUndefined()
+    expect(old.carrierPercent).toBeUndefined()
+    expect(deliveriesFor(old, 'GLS')).toEqual(['service_point', 'home', 'business'])
+    expect(carrierPercentOf(old, 'GLS')).toBe(10)
+  })
+
+  it('counts a changed switch or percent as a change that has to be saved', () => {
+    expect(sameSettings(withCarrierPercent(location(), 'GLS', 12), location())).toBe(false)
+    // Typing the standard percent is no change.
+    expect(sameSettings(withCarrierPercent(location(), 'GLS', 10), location())).toBe(true)
+    expect(sameSettings(withDelivery(location(), 'Bring', 'home', false), location())).toBe(false)
   })
 })

@@ -1,8 +1,8 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import type { Address, DeliveryLocation, ShipmentDraft, ShippingQuote } from './types'
 import { boxSizeFor, weightClasses } from './carrierRates'
 import { useLocations } from './location-context'
-import { ownAgreementFor } from './locationRules'
+import { carrierPercents, ownAgreementFor } from './locationRules'
 import { hasPhoneDigits } from './dialCodes'
 
 // The carriers and their delivery choices live in carriers.ts; they are passed on from here so
@@ -17,6 +17,16 @@ const blankAddress = (country = 'DK'): Address => ({ fullName: '', company: '', 
 export function firstParcelSize(location: DeliveryLocation) {
   const lightest = weightClasses(undefined, location)[0]
   return { weight: lightest, ...boxSizeFor(lightest) }
+}
+
+/**
+ * The draft with another delivery choice. A parcel whose weight class the new choice does not have
+ * (a pickup point stops at a lower weight) goes back to the lightest class; the weight is chosen
+ * on the parcel step anyway.
+ */
+export function withDeliveryChoice(draft: ShipmentDraft, location: DeliveryLocation): ShipmentDraft {
+  const classes = weightClasses(undefined, location)
+  return { ...draft, deliveryLocation: location, parcels: draft.parcels.map((p) => (classes.includes(p.weight) ? p : { ...p, ...firstParcelSize(location) })) }
 }
 
 function initialDraft(): ShipmentDraft {
@@ -56,10 +66,14 @@ export function WizardProvider({ children }: { children: ReactNode }) {
   // Derived during render (not stored via an effect) so the draft always carries whichever
   // location is currently active on this tablet, including a location switched mid-flow: the
   // location's agreement choice for the chosen carrier, and the prices the location has changed in
-  // the price list. The standard prices are no part of the draft: they are on the server.
+  // the price list, and what each carrier costs more than PostNord there. The standard prices are
+  // no part of the draft: they are on the server.
   const ownAgreement = ownAgreementFor(activeLocation, draftState.carrierName)
   const priceChanges = activeLocation.priceChanges
-  const draft = draftState.ownAgreement === ownAgreement && draftState.priceChanges === priceChanges ? draftState : { ...draftState, ownAgreement, priceChanges }
+  // Kept between redraws for as long as the location is the same, so the draft is too.
+  const carrierPercent = useMemo(() => carrierPercents(activeLocation), [activeLocation])
+  const draft =
+    draftState.ownAgreement === ownAgreement && draftState.priceChanges === priceChanges && draftState.carrierPercent === carrierPercent ? draftState : { ...draftState, ownAgreement, priceChanges, carrierPercent }
 
   function reset() {
     setDraft({ ...initialDraft(), ownAgreement: undefined })

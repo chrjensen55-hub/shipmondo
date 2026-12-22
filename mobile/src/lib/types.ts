@@ -46,6 +46,9 @@ export type ShipmentDraft = {
   ownAgreement?: boolean
   // The prices the active location has changed in the price list (see locationRules.ts).
   priceChanges?: Record<string, number>
+  // What each carrier costs more than PostNord at the active location, in percent (from version
+  // 1.15.0). Sent with every price and booking request; the server adds it to the price.
+  carrierPercent?: Record<string, number>
 }
 
 export type ShippingQuote = {

@@ -252,6 +252,27 @@ describe('POST /api/price-check', () => {
     expect((await refused.json()).error.message).toContain('own prices')
   })
 
+  it("adds the shop's percent per carrier, in the price check and in the price", async () => {
+    const carrierPercent = { DAO: 10, Bring: 10, GLS: 10 }
+    const res = await priceCheck(post('/api/price-check', { destinationCountry: 'DK', weight: 1, carrierPercent }))
+    const { options } = (await res.json()).data
+    const price = (carrier: string, deliveryLocation: string) => options.find((o: { carrier: string; deliveryLocation: string }) => o.carrier === carrier && o.deliveryLocation === deliveryLocation).price
+    expect([price('PostNord', 'service_point'), price('PostNord', 'home')]).toEqual([83, 113])
+    expect([price('GLS', 'service_point'), price('GLS', 'home'), price('DAO', 'home'), price('Bring', 'home')]).toEqual([91, 124, 124, 124])
+    // The price for the chosen carrier is the same as in the price check.
+    const gls = await quotes(post('/api/quotes', draft({ priceList: 'shared', carrierPercent })))
+    expect((await gls.json()).data[0].customerPrice).toBe(124)
+    const postnord = await quotes(post('/api/quotes', draft({ priceList: 'shared', carrierPercent, carrierName: 'PostNord' })))
+    expect((await postnord.json()).data[0].customerPrice).toBe(113)
+    // A tablet on version 1.14 sends no percents: every carrier costs the same.
+    const older = await quotes(post('/api/quotes', draft({ priceList: 'shared' })))
+    expect((await older.json()).data[0].customerPrice).toBe(113)
+    // A percent that is not a number from 0 to 500 is refused, with the reason.
+    const refused = await quotes(post('/api/quotes', draft({ priceList: 'shared', carrierPercent: { GLS: -5 } })))
+    expect(refused.status).toBe(400)
+    expect((await refused.json()).error.message).toContain('percent of a carrier')
+  })
+
   it('says why when the price list has no price for the weight', async () => {
     const res = await priceCheck(post('/api/price-check', { destinationCountry: 'US', weight: 25 }))
     expect(res.status).toBe(200)

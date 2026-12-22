@@ -1,8 +1,9 @@
 import { useRouter } from 'expo-router'
 import { Image, Pressable, Text, View } from 'react-native'
 import { WizardScreen } from '@/components/WizardScreen'
-import { useWizard, SERVICE_POINT_LABEL, firstParcelSize, deliveryOptionsFor } from '@/lib/wizard-context'
-import { weightClasses } from '@/lib/carrierRates'
+import { useWizard, SERVICE_POINT_LABEL, withDeliveryChoice } from '@/lib/wizard-context'
+import { useLocations } from '@/lib/location-context'
+import { deliveriesFor } from '@/lib/locationRules'
 import { useLang } from '@/lib/i18n'
 import type { DeliveryLocation } from '@/lib/types'
 
@@ -17,15 +18,14 @@ const businessDeliveryImage = require('../../assets/images/business-delivery.png
 export default function DeliveryStep() {
   const router = useRouter()
   const { draft, setDraft } = useWizard()
+  const { activeLocation } = useLocations()
   const tr = useLang()
 
-  // A parcel whose weight class the new choice does not have (a pickup point stops at a lower
-  // weight) goes back to the lightest class; the weight is chosen on the next step anyway.
+  // The choices this location sells the carrier with (Admin → Settings → Location).
+  const choices = deliveriesFor(activeLocation, draft.carrierName)
+
   function select(location: DeliveryLocation) {
-    setDraft((d) => {
-      const classes = weightClasses(undefined, location)
-      return { ...d, deliveryLocation: location, parcels: d.parcels.map((p) => (classes.includes(p.weight) ? p : { ...p, ...firstParcelSize(location) })) }
-    })
+    setDraft((d) => withDeliveryChoice(d, location))
   }
 
   const servicePointLabel = draft.carrierName ? (SERVICE_POINT_LABEL[draft.carrierName] ?? tr.servicePointFallback) : tr.servicePointFallback
@@ -36,8 +36,16 @@ export default function DeliveryStep() {
   }
 
   return (
-    <WizardScreen title={tr.deliveryHeading} subtitle={tr.deliveryHint} step={2} onContinue={() => router.push('/send/parcel')}>
-      {deliveryOptionsFor(draft.carrierName).map((location) => (
+    <WizardScreen
+      title={tr.deliveryHeading}
+      subtitle={tr.deliveryHint}
+      step={2}
+      onContinue={() => router.push('/send/parcel')}
+      // The chosen delivery is one of those shown (it is not when the location's choices were changed meanwhile).
+      continueDisabled={!choices.includes(draft.deliveryLocation)}
+      continueHint={tr.deliveryHint}
+    >
+      {choices.map((location) => (
         <DeliveryCard key={location} selected={draft.deliveryLocation === location} onPress={() => select(location)} {...cards[location]} />
       ))}
     </WizardScreen>

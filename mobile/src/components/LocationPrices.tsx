@@ -19,8 +19,9 @@ import type { PriceListSection } from '@/lib/types'
 // Nothing counts until Save is pressed on the location screen.
 //
 // The price list has two columns: a pickup point, which is only sold inside Denmark, and an
-// address, which is the same price for home delivery and for business. The prices are the same
-// for every carrier.
+// address, which is the same price for home delivery and for business. The prices are PostNord's:
+// from version 1.15.0 the other carriers cost them plus the percent set under each carrier on the
+// location screen.
 
 type Area = 'denmark' | 'abroad'
 type Load = 'asking' | 'done' | 'failed'
@@ -87,7 +88,7 @@ export function LocationPrices({ location, onChange }: { location: LocationConfi
       <View className="gap-1">
         <Text className="text-lg font-bold text-ink">Prices (DKK)</Text>
         <Text className="text-sm text-muted">
-          Every shop starts with the same Pak &amp; Send price list. Type a price to give this location a price of its own. An empty field uses the standard price. The prices are the same for every carrier, and business costs the same as home delivery.
+          Every shop starts with the same Pak &amp; Send price list. Type a price to give this location a price of its own. An empty field uses the standard price. These are PostNord&apos;s prices: the other carriers cost them plus their percent (set under each carrier above). Business costs the same as home delivery.
         </Text>
       </View>
 
