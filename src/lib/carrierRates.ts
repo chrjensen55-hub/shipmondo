@@ -1,3 +1,5 @@
+import { sharedPriceFor } from './priceList'
+
 export type DeliveryLocation = 'home' | 'service_point' | 'business'
 export type BoxSize = { length: number; width: number; height: number }
 
@@ -53,8 +55,9 @@ export function isDomestic(originCountry: string, destinationCountry: string): b
 }
 
 // Where a price came from in the price list: the Denmark list or the abroad list (with its zone),
-// and the weight class. The review step shows it under the price.
-export type PriceListMatch = { price: number; area: 'denmark' | 'abroad'; zone?: IntlZone; maxWeight: number }
+// and the weight class. The review step shows it under the price. `shared` marks a price from the
+// one price list every shop uses from app version 1.14.0 (src/lib/priceList.ts); it has no zone.
+export type PriceListMatch = { price: number; area: 'denmark' | 'abroad'; zone?: IntlZone; maxWeight: number; shared?: true }
 
 /**
  * The price list entry for this route/location/weight, or undefined when the list has no price for
@@ -82,9 +85,39 @@ export function priceListMatch(originCountry: string, destinationCountry: string
 }
 
 /** What a quote says about where its price came from: the price list entry, or that the price list has none. */
-export function priceListNote(match: PriceListMatch | undefined): { priceList: { area: 'denmark' | 'abroad'; zone?: IntlZone; maxWeight: number } } | { offPriceList: true } {
+export function priceListNote(match: PriceListMatch | undefined): { priceList: { area: 'denmark' | 'abroad'; zone?: IntlZone; maxWeight: number; shared?: true } } | { offPriceList: true } {
   if (!match) return { offPriceList: true }
-  return { priceList: { area: match.area, ...(match.zone ? { zone: match.zone } : {}), maxWeight: match.maxWeight } }
+  return { priceList: { area: match.area, ...(match.zone ? { zone: match.zone } : {}), maxWeight: match.maxWeight, ...(match.shared ? { shared: true as const } : {}) } }
+}
+
+// What a price or booking request says about which price list to use.
+export type PriceListChoice = {
+  originCountry: string
+  destinationCountry: string
+  deliveryLocation: DeliveryLocation
+  priceList?: 'shared'
+  locationRates?: DomesticBracket[]
+  locationAbroadRates?: IntlBracket[]
+}
+
+/**
+ * The price list entry for a request, or undefined when the price list has no price for it.
+ *
+ * A request with `priceList: 'shared'` (tablet app 1.14.0 and later) is priced from the one price
+ * list every shop uses (src/lib/priceList.ts): the same price for every shop and every carrier,
+ * with a price of its own for a pickup point, a home address and a business address. The location
+ * lists play no part in it.
+ *
+ * Every other request (tablets on an app version before 1.14.0, and the website's own wizard) is
+ * priced as before: from the location's lists the tablet sent, or the defaults in this file.
+ */
+export function listedPriceFor(request: PriceListChoice, weightKg: number): PriceListMatch | undefined {
+  if (request.priceList === 'shared') {
+    const shared = sharedPriceFor(request.originCountry, request.destinationCountry, request.deliveryLocation, weightKg)
+    if (!shared) return undefined
+    return { price: shared.price, area: request.destinationCountry === request.originCountry ? 'denmark' : 'abroad', maxWeight: shared.maxWeight, shared: true }
+  }
+  return priceListMatch(request.originCountry, request.destinationCountry, request.deliveryLocation, weightKg, request.locationRates, request.locationAbroadRates)
 }
 
 /** Pak & Send's real price (DKK) for this route/location/weight, or undefined when the price list has none. See priceListMatch. */
@@ -117,6 +150,7 @@ export function maxWeightFor(location: DeliveryLocation): number | undefined {
 // than the class itself, or the parcel is charged in the next class up. That happened to the 2 kg
 // class until 15 Dec 2026: its box was the 3 kg one (2.6 kg by volume), so it cost the 5 kg price.
 const BOX_SIZES: (BoxSize & { upTo: number })[] = [
+  { upTo: 0.5, length: 25, width: 18, height: 5 },
   { upTo: 1, length: 30, width: 20, height: 8 },
   { upTo: 2, length: 32, width: 25, height: 12 },
   { upTo: 3, length: 35, width: 25, height: 15 },

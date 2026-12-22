@@ -26,7 +26,7 @@ import { DEFAULT_ABROAD_RATES, cloneAbroadRates } from '../../mobile/src/lib/abr
 import { bookingPayload, quotePayload } from '../../mobile/src/lib/payload'
 import type { ShipmentDraft } from '../../mobile/src/lib/types'
 import { parseQuoteRequest } from './validation'
-import { rateForWeight } from './carrierRates'
+import { listedPriceFor, rateForWeight } from './carrierRates'
 
 const location = (over: Partial<LocationConfig> = {}): LocationConfig => ({
   id: 'borups-alle',
@@ -119,10 +119,13 @@ describe('prices per carrier', () => {
   })
 })
 
+// The price lists of a location, as app versions 1.12.0 and 1.13.0 keep them and send them with
+// each request. Tablets on those versions are still priced this way. From version 1.14.0 the
+// tablet asks for the shared price list instead (the last test of this block).
 describe('abroad prices per location and carrier', () => {
   const address = (country: string) => ({ fullName: 'Anna Jensen', address1: 'Borups Allé 1', postalCode: '2200', city: 'København N', country, email: 'anna@example.dk', phone: '+45 33257725' })
-  // What the wizard holds for a parcel from this location with this carrier to this country.
-  const draftFor = (shop: LocationConfig, carrierName: string, destinationCountry: string, weight = 5): ShipmentDraft => ({
+  // What the wizard holds for a parcel with this carrier to this country.
+  const draftOf = (carrierName: string, destinationCountry: string, weight = 5): ShipmentDraft => ({
     originCountry: 'DK',
     originPostalCode: '2200',
     destinationCountry,
@@ -134,14 +137,19 @@ describe('abroad prices per location and carrier', () => {
     parcels: [{ id: 'parcel-1', weight, length: 40, width: 30, height: 20 }],
     contentsType: 'GOODS',
     items: [],
-    locationRates: ratesFor(shop, carrierName),
-    locationAbroadRates: abroadRatesFor(shop, carrierName),
   })
+  // What an app version before 1.14.0 sends for it from this location: the chosen carrier's
+  // Denmark list, and its abroad list only for a parcel that leaves the country.
+  const draftFor = (shop: LocationConfig, carrierName: string, destinationCountry: string, weight = 5) => {
+    const { priceList, ...route } = quotePayload(draftOf(carrierName, destinationCountry, weight))
+    expect(priceList).toBe('shared')
+    return { ...route, locationRates: ratesFor(shop, carrierName), ...(destinationCountry !== 'DK' ? { locationAbroadRates: abroadRatesFor(shop, carrierName) } : {}) }
+  }
   // The price the server takes from what the tablet sends.
-  const price = (draft: ShipmentDraft) => {
-    const parsed = parseQuoteRequest(quotePayload(draft))
+  const price = (request: ReturnType<typeof draftFor>) => {
+    const parsed = parseQuoteRequest(request)
     if (!parsed.ok) throw new Error(`the request was refused: ${JSON.stringify(parsed.problems)}`)
-    return rateForWeight(parsed.data.originCountry, parsed.data.destinationCountry, 'home', draft.parcels[0].weight, parsed.data.locationRates, parsed.data.locationAbroadRates)
+    return rateForWeight(parsed.data.originCountry, parsed.data.destinationCountry, 'home', request.parcels[0].weight, parsed.data.locationRates, parsed.data.locationAbroadRates)
   }
 
   it('starts every location with the price list, for every carrier', () => {
@@ -221,12 +229,16 @@ describe('abroad prices per location and carrier', () => {
     expect(priceProblems(shop)).toEqual([])
   })
 
-  it('sends the abroad price list only for a parcel that leaves the country', () => {
-    const shop = location()
-    expect(quotePayload(draftFor(shop, 'GLS', 'DE')).locationAbroadRates).toBe(shop.abroadRates)
-    expect('locationAbroadRates' in quotePayload(draftFor(shop, 'GLS', 'DK'))).toBe(false)
-    expect(bookingPayload(draftFor(shop, 'GLS', 'GL'), true, 'key-12345678').locationAbroadRates).toBe(shop.abroadRates)
-    expect('locationAbroadRates' in bookingPayload(draftFor(shop, 'GLS', 'DK'), false, 'key-12345678')).toBe(false)
+  it('asks for the shared price list from version 1.14.0, and sends no price list of the location', () => {
+    for (const payload of [quotePayload(draftOf('GLS', 'DE')), quotePayload(draftOf('GLS', 'DK')), bookingPayload(draftOf('GLS', 'GL'), true, 'key-12345678')]) {
+      expect(payload.priceList).toBe('shared')
+      expect('locationRates' in payload).toBe(false)
+      expect('locationAbroadRates' in payload).toBe(false)
+    }
+    // The server then charges the shared list: Germany, home, 5 kg is 202,50 in every shop.
+    const parsed = parseQuoteRequest(quotePayload(draftOf('GLS', 'DE')))
+    if (!parsed.ok) throw new Error(`the request was refused: ${JSON.stringify(parsed.problems)}`)
+    expect(listedPriceFor(parsed.data, 5)).toEqual({ price: 202.5, area: 'abroad', maxWeight: 5, shared: true })
   })
 })
 

@@ -13,26 +13,45 @@ These are standing project rules. Read them before any change, and treat them as
 - After publishing a new version, delete GitHub releases beyond the 5 latest (`gh release delete`) so the count never exceeds 5.
 - Releases are published as separate GitHub releases (`mobile-vX.Y.Z`), each with its own APK asset. The download page lists whichever of them still exist.
 
-## 1a. Locations, prices and agreements
+## 1a. Locations, carriers and agreements
 
 - The Admin > Settings screen has a "Location" section at the top, listing every shop location (Courier Copenhagen, Pak og Send Lyngby, Pak og Send Borups Allé, Location 4–10).
-- Choosing a location makes it the active location for that tablet and opens its carriers, agreements and prices for editing.
-- Customers on a tablet only ever see that tablet's active location's prices and enabled carriers.
-- Carriers can be turned on/off per location; an off carrier never appears in carrier selection.
-- Prices: a location has one standard price list, used by every carrier. Any carrier can be given a price list of its own; the standard list then no longer applies to that carrier. The customer pays the price from the list of the carrier they chose. (Owner's rule of 2 Dec 2026. Before that all carriers shared one list.)
-- Prices abroad (owner's rule of 15 Dec 2026): every location also has a price list for parcels to other countries, with one price per zone and weight class. The zones are the columns of "POSTPAKKER UDLAND 2026": Europe 1, Europe 2, Norway/Switzerland/Liechtenstein, rest of world, Faroe Islands and Greenland. The weight classes are up to 1, 2, 5, 10, 15 and 20 kg. Every location starts with the prices of that sheet and can change each of them. It works like the Denmark list: one standard abroad list for every carrier, and any carrier can be given an abroad list of its own. Denmark and abroad are separate: a carrier can have its own prices for one, for both or for neither.
-- The price follows the recipient's country. It is worked out after the country is chosen on the recipient step, and the customer first sees it on the review step, with the zone and the weight class under it for a parcel abroad ("Europa 1 · op til 5 kg").
-- The customer pays exactly the price on the price list, in Denmark and abroad. Nothing is added to a price-list price. (Until 15 Dec 2026 the markup was added on top of the abroad price: Germany, 1 kg, cost 279 instead of 214.)
-- A parcel the price list has no price for (heavier than the list's heaviest class) is priced from the carrier's own price plus the markup, as before. The review step then says that the price is not on the price list.
-- The default abroad prices and the countries of each zone exist twice: `mobile/src/lib/abroadRates.ts` (tablet app) and `src/lib/carrierRates.ts` (server, used when a request carries no list). Change both together; `src/lib/abroadRates.test.ts` fails when they differ.
-- The box suggested for a weight class must not weigh more by volume (length × width × height / 5000) than the class, or the parcel is charged in the next class up. (The 2 kg class had the 3 kg box until 15 Dec 2026 and cost the 5 kg price, also inside Denmark at Lyngby.)
-- Own agreement: each carrier has a switch per location. On books that carrier's parcels on the shop's own agreement with the carrier, as it is set up in the shop's Shipmondo account. Off books them on Shipmondo's agreement, which is the default. The choice is saved on the tablet and used for every price and booking.
+- Choosing a location makes it the active location for that tablet and opens its carriers and agreements for editing.
+- Customers on a tablet only ever see that tablet's active location's enabled carriers.
+- Carriers can be turned on/off per location; an off carrier never appears in carrier selection or in the price check.
+- Own agreement: each carrier has a switch per location. On books that carrier's parcels on the shop's own agreement with the carrier, as it is set up in the shop's Shipmondo account. Off books them on Shipmondo's agreement, which is the default. The choice is saved on the tablet and used for every booking.
 - A location without its own agreement with a carrier must always be able to book that carrier on Shipmondo's agreement. (Pak og Send Borups Allé could not book dao until 2 Dec 2026, because the server asked for an own agreement on every account.)
 - The first time a location is opened, the switches nobody has set yet are filled in from what Shipmondo reports for the tablet's account (`/api/agreements`) and saved, so a location with its own agreements keeps booking on them. A switch that was set by hand is never changed by the app.
 - A tablet that has made no choice (an app version before 1.12.0, or a location that was never opened) books as before: on the own agreement where Shipmondo lists one, and on Shipmondo's agreement when the account turns out to have none (`src/lib/agreements.ts`).
-- Nothing on the location screen is lost without a word: changes wait for Save, the line above Save says what is missing or not saved yet, an empty price cannot be saved, and leaving with unsaved changes asks first.
-- Location data lives on-device (`mobile/src/lib/locations.ts`, the rules in `mobile/src/lib/locationRules.ts`, `location-context.tsx`). The chosen carrier's price list and agreement choice are sent to the server with each quote/booking request, so the price and the booking match what the tablet shows. The abroad list is sent only for a parcel that leaves the country.
-- Every country the price list has a zone for can be chosen on the address steps. Greenland and the Faroe Islands were missing from the country list until 15 Dec 2026, which is why they could not be booked.
+- Nothing on the location screen is lost without a word: changes wait for Save, the line above Save says what is not saved yet, and leaving with unsaved changes asks first.
+- Location data lives on-device (`mobile/src/lib/locations.ts`, the rules in `mobile/src/lib/locationRules.ts`, `location-context.tsx`). The chosen carrier's agreement choice is sent to the server with each quote/booking request.
+- Every country can be chosen on the address steps and in the price check. Greenland and the Faroe Islands were missing from the country list until 15 Dec 2026, which is why they could not be booked.
+
+## 1b. Prices: one price list for every shop and every carrier
+
+Owner's rule of 22 Dec 2026. Until then (app versions up to 1.13.0) each location had price lists of its own, typed on the tablet, with one list for all carriers or a list per carrier.
+
+- There is one price list: "Pak & Send Prisliste" (the sheet with that name in the owner's workbook "Pak og Send prislister PostNord 2027", prices from 1 January 2027). It applies in every shop and to every carrier, from the moment app version 1.14.0 is installed on a tablet.
+- The price list lives on the server only (`src/lib/priceList.ts`). The app holds no prices. A new price list from the owner is put into that file; the tablets then show and charge the new prices without a new app version. `src/lib/priceList.test.ts` checks the file against figures typed from the sheet.
+- Prices can no longer be changed on a tablet. The location screen says so. The price lists a location typed in earlier versions stay saved on the tablet, untouched, but are not used.
+- The price depends on the recipient's country, the delivery choice and the weight. A pickup point, a home address and a business address each have a price of their own (until 1.14.0 Business used the Home price). The carrier makes no difference to the price.
+- The customer pays exactly the price on the price list, with øre (82,50). Nothing is added to a price-list price.
+- The price follows the recipient's country. In the ordinary flow it is worked out after the country is chosen on the recipient step and first shown on the review step, with the delivery choice and the weight class under it ("Levering til døren · op til 5 kg").
+- A parcel the price list has no price for (heavier than the list goes for that country and delivery choice, or sent from another country than Denmark) is priced from the carrier's own price plus the markup, as before. The review step then says that the price is not on the price list.
+- The app asks for the price list with `priceList: 'shared'` in every price and booking request (`mobile/src/lib/payload.ts`). A request without it comes from an app version before 1.14.0 or from the website's own wizard and is priced as before, from the location lists that request carries or the old defaults in `src/lib/carrierRates.ts`. Do not remove that: tablets that have not been updated yet depend on it. The old default abroad list still exists twice for the same reason (`mobile/src/lib/abroadRates.ts` and `src/lib/carrierRates.ts`, kept equal by `src/lib/abroadRates.test.ts`); leave both as they are.
+- The weight classes the customer chooses between are in the app (`mobile/src/lib/carrierRates.ts`): 0,5, 1, 2, 5, 10, 15, 20, 25, 30 kg and then 35 kg (Denmark, the Nordic countries, the Faroe Islands, Greenland, Iceland) or 31,5 kg (every other country). The sheet's 0,25 kg and 3 kg columns cost the same as 0,5 kg and 5 kg in every row, so they are not shown. `src/lib/priceList.test.ts` fails when a new sheet makes that untrue, or changes the heaviest classes.
+- The box suggested for a weight class must not weigh more by volume (length × width × height / 5000) than the class, or the parcel is charged in the next class up. (The 2 kg class had the 3 kg box until 15 Dec 2026 and cost the 5 kg price.) The box table exists twice, `mobile/src/lib/carrierRates.ts` and `src/lib/carrierRates.ts`: change both together.
+
+## 1c. Price check on the first page
+
+- Under the carriers on the first page is a card as wide as the carriers and as high as one carrier box, with the calculator character at the left and "Beregn prisen, før du sender" with the button "Beregn pris" at the right. The whole card opens the price check.
+- The character waves once and walks a few steps to the right and back every 10 seconds, and only while the first page is on screen. It is driven by one native animation (`mobile/src/components/PriceMascot.tsx`): nothing may run in JavaScript while it moves, so it can never slow down a tap (rule 9).
+- The price check is one page (`mobile/app/send/price.tsx`): the customer chooses the country and the weight, taps Calculate, and sees the price of every carrier this location offers for each delivery choice. Tapping a price and Continue goes straight to the sender step. Carrier, delivery and parcel are then chosen (one parcel of the chosen weight class in its suggested box), so those three steps are skipped, and the recipient step opens with the chosen country and its phone code.
+- The prices come from `/api/price-check`, which reads the same price list as `/api/quotes`. The price in the price check is therefore the price on the review step. Never work out a price in the app.
+- A carrier and delivery choice is only listed when the carrier has a product for it to that country, by the same product rules as the price request (`getPriceCheck` in `src/lib/shipmondo/quotes.ts`), so a listed choice is not refused two steps later for lack of a product.
+- Changing the country or the weight takes the prices off the screen at once, and an answer to an earlier question is never shown.
+- When nothing can be offered the page says why (rule 10): the price list has no price for that weight to that country, with the heaviest weight it does have a price for, or no carrier here delivers there.
+- On a tablet lying on its side (window lower than `ROOMY_MIN_HEIGHT`) the carrier boxes take their lower phone height, so the card is on screen without scrolling.
 
 ## 2. Denmark → Denmark city from postal code
 
@@ -124,7 +143,7 @@ These are standing project rules. Read them before any change, and treat them as
 5. Layouts work on phone, tablet, and desktop.
 6. Existing carriers and international shipments still work.
 7. Exactly the 5 most recent app versions are listed on the download page — no more, no fewer.
-8. Switching the active location changes the prices and carriers customers see, and prices sent to the server match what was shown. A carrier with prices of its own is charged from its own list, the other carriers from the standard list.
+8. Switching the active location changes the carriers customers see, on the first page and in the price check. The prices are the same at every location.
 9. Email and Phone fields stay visible above the keyboard with kiosk mode on and off; kiosk exit code works and blocks after 5 wrong tries.
 10. On the recipient step, choosing another country (e.g. United Kingdom) changes the phone code to that country (+44), and the code can still be changed by hand afterwards.
 11. A message sent from the website's Message Center shows in the app's Messages tab with its button; the unread count clears after it is opened; an answer from the app shows on the website.
@@ -132,9 +151,13 @@ These are standing project rules. Read them before any change, and treat them as
 13. On every step, tapping Back, Continue or a carrier logo several times quickly shows a spinner at once and moves exactly one step. The country lists are still in alphabetical order, in Danish and in English.
 14. A wrong e-mail (for example "ingen" or "anna@gmail") on the sender or recipient step greys out Continue and the line above it says the e-mail is not valid. A space after an e-mail does not matter.
 15. Start a parcel to a country outside the EU, open the customs step, go Back, change the country to Denmark and continue: the price comes and the parcel can be booked.
-16. On the location screen, "Own agreement" off for a carrier books that carrier on Shipmondo's agreement, and on books it on the shop's own agreement. The switches and the prices are still as saved after the app is closed and opened again.
+16. On the location screen, "Own agreement" off for a carrier books that carrier on Shipmondo's agreement, and on books it on the shop's own agreement. The switches are still as saved after the app is closed and opened again.
 17. A carrier at a location without its own agreement can be booked: with the switch off, and also from a tablet that has not chosen (the server moves the parcel to Shipmondo's agreement).
-18. A parcel abroad shows the price of the active location's abroad list on the review step, with the zone and weight class under it. With the default list: Germany 1 kg 214 and 5 kg 389, Norway 10 kg 758, USA 20 kg 2060, Faroe Islands 15 kg 1000, Greenland 1 kg 487. No price is shown before the recipient's country is chosen. Going back and changing the country changes the price.
-19. On the location screen, Prices → Abroad: changing a price and saving changes that price on the review step, for that location only. A carrier given abroad prices of its own is charged from its own list, the other carriers from the standard abroad list, and its Denmark prices stay as they were. An empty abroad price cannot be saved. The prices are still as saved after the app is closed and opened again.
+18. A parcel shows the price of the price list on the review step, with the delivery choice and the weight class under it. With the price list of 2027: Denmark 1 kg pickup point 82,50, home 112,50, business 107,50; Denmark 2 kg pickup point 102,50; Germany 5 kg pickup point 170, home 202,50; Norway 10 kg home 587; USA 20 kg home 1731; Greenland 1 kg home 695; Faroe Islands 15 kg home 1241. No price is shown before the recipient's country is chosen. Going back and changing the country changes the price.
+19. The location screen has no price fields. It says that every shop uses the same price list. Carriers and agreement switches still save.
 20. Greenland and the Faroe Islands can be chosen as the recipient's country (search "Grønland", "Greenland", "Færøerne"), the phone code follows (+299, +298), the customs step opens, and the parcel can be booked with a carrier that delivers there.
-21. A 1–2 kg parcel with the suggested box is charged the 2 kg price, in Denmark (Lyngby) and abroad.
+21. A parcel of each weight class with the suggested box is charged the price of that class, in Denmark and abroad (1 - 2 kg: the 2 kg price).
+22. The card with the calculator character is under the carriers on the first page, as wide as the carriers. The character waves and walks every 10 seconds, and the carrier logos answer a tap at once while it moves. On a tablet lying on its side the card is on screen without scrolling.
+23. Price check: tap the card, choose Germany and 2 - 5 kg, tap Calculate. The list shows the carriers that deliver to Germany with 170 for a pickup point, 202,50 for home and 207,50 for business. Tap a price and Continue: the sender step opens (step 4), the recipient step has Germany and +49, and the review step shows the same price. Back from the sender step returns to the price check with its list.
+24. Price check: changing the country or the weight removes the prices until Calculate is tapped again. Two quick taps on Calculate ask once. USA with 20 - 25 kg says that the price list has no price and that the heaviest is 20 kg. Without internet the page says there is no connection.
+25. A tablet still on version 1.13.0 keeps its own prices and can still book (the server prices it from the lists it sends).

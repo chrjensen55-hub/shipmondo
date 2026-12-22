@@ -2,7 +2,8 @@ import 'server-only'
 import { ShipmondoClient } from './client'
 import { listProducts } from './products'
 import { calculateCustomerPrice, totalChargeableWeight, type PricingRule } from '@/lib/shipping'
-import { priceListMatch, priceListNote } from '@/lib/carrierRates'
+import { listedPriceFor, priceListNote } from '@/lib/carrierRates'
+import { priceCheckResult, type PriceCheckResult } from '@/lib/priceCheck'
 import type { DeliveryLocation, ShipmentDraft, ShippingQuote } from '@/lib/types'
 import type { ShipmondoProduct } from './types'
 
@@ -155,18 +156,44 @@ function matchesCarrierName(productCarrierName: string, wanted?: string): boolea
   return a.includes(b) || b.includes(a)
 }
 
-export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' | 'originPostalCode' | 'destinationCountry' | 'destinationPostalCode' | 'parcels' | 'sender' | 'recipient' | 'carrierName' | 'deliveryLocation' | 'locationRates' | 'locationAbroadRates' | 'ownAgreement'>): Promise<ShippingQuote[]> {
-  const [rawProducts, rawQuotes] = await Promise.all([
-    listProducts(draft.destinationCountry),
-    fetchRealQuotes(draft).catch(() => [] as RawQuote[]),
-  ])
-  const domesticDaoRoute = draft.originCountry === 'DK' && draft.destinationCountry === 'DK'
-  const products = rawProducts
+// The products that can be booked on this route: what Shipmondo lists for the destination country,
+// without dao's pickup products and with dao's drop-off products for Denmark (see above).
+async function routeProducts(originCountry: string, destinationCountry: string): Promise<ShipmondoProduct[]> {
+  const rawProducts = await listProducts(destinationCountry)
+  const domesticDaoRoute = originCountry === 'DK' && destinationCountry === 'DK'
+  return rawProducts
     .filter((p) => !(p.carrier.code === 'dao' && (p.code === 'DAO_H' || p.code === 'DAO_P')))
     .concat(domesticDaoRoute ? DAO_DOMESTIC_DROPOFF_PRODUCTS : [])
+}
+
+const carrierCodesOf = (products: ShipmondoProduct[]) => [...new Set(products.map((p) => p.carrier.code))].filter((c) => c !== 'unspecified')
+
+/**
+ * The price check of the tablet app: for a country and a weight, the price of every carrier and
+ * delivery choice the customer can go on with. A choice is listed when the shared price list has a
+ * price for it and the carrier has a product for it on this route, by the same product rules the
+ * quote below uses, so a choice shown here is not refused two steps later for lack of a product.
+ */
+export async function getPriceCheck(originCountry: string, destinationCountry: string, weightKg: number): Promise<PriceCheckResult> {
+  const products = await routeProducts(originCountry, destinationCountry)
+  const carrierCodes = carrierCodesOf(products)
+  const noQuotes = new Set<string>()
+  return priceCheckResult(originCountry, destinationCountry, weightKg, (carrier, location) =>
+    carrierCodes.some((code) => {
+      const product = pickProductForCarrier(products, code, noQuotes, location, originCountry)
+      return product !== undefined && matchesCarrierName(product.carrier.name, carrier)
+    }),
+  )
+}
+
+export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' | 'originPostalCode' | 'destinationCountry' | 'destinationPostalCode' | 'parcels' | 'sender' | 'recipient' | 'carrierName' | 'deliveryLocation' | 'locationRates' | 'locationAbroadRates' | 'priceList' | 'ownAgreement'>): Promise<ShippingQuote[]> {
+  const [products, rawQuotes] = await Promise.all([
+    routeProducts(draft.originCountry, draft.destinationCountry),
+    fetchRealQuotes(draft).catch(() => [] as RawQuote[]),
+  ])
   const weight = totalChargeableWeight(draft.parcels)
   const intl = draft.destinationCountry !== draft.originCountry
-  const carrierCodes = [...new Set(products.map((p) => p.carrier.code))].filter((c) => c !== 'unspecified')
+  const carrierCodes = carrierCodesOf(products)
   const quotedCodes = new Set(rawQuotes.map((q) => q.product_code))
 
   const quotes: ShippingQuote[] = []
@@ -178,12 +205,13 @@ export async function getLiveQuotes(draft: Pick<ShipmentDraft, 'originCountry' |
     const estimated = !realQuote
     // Pak & Send's own published price list is authoritative for what the customer is quoted —
     // the same price applies no matter which carrier is booked, so it takes priority over
-    // Shipmondo's live /quotes/list price. The list is the active location's own (its standard
-    // list, or the chosen carrier's list), for Denmark and for abroad; abroad it is picked by the
-    // destination country's zone. Shipmondo's price (or, failing that, a generic per-kg guess)
-    // only fills in for weights the published list doesn't cover (e.g. over 35 kg in Denmark or
-    // over 20 kg abroad).
-    const listed = priceListMatch(draft.originCountry, draft.destinationCountry, draft.deliveryLocation, weight, draft.locationRates, draft.locationAbroadRates)
+    // Shipmondo's live /quotes/list price. From app version 1.14.0 the list is the one price list
+    // every shop uses (src/lib/priceList.ts). For older app versions it is the active location's
+    // own (its standard list, or the chosen carrier's list), for Denmark and for abroad; abroad it
+    // is picked by the destination country's zone. Shipmondo's price (or, failing that, a generic
+    // per-kg guess) only fills in for parcels the published list has no price for (heavier than
+    // the list goes for that country and delivery choice).
+    const listed = listedPriceFor(draft, weight)
     const purchasePrice = listed?.price ?? realQuote?.price ?? BASE_FEE + weight * (intl ? PER_KG_INTERNATIONAL : PER_KG_DOMESTIC)
     // A price-list price is charged to the customer exactly as published, with no markup. Until
     // 15 Dec 2026 that was only so inside Denmark: abroad the markup was added on top of the

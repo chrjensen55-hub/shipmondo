@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 // The tablet app's copy of the abroad price list and zones. The file has no React Native code in
 // it, so it can be checked here against the server's copy and against the price list itself.
 import { ABROAD_ZONES, DEFAULT_ABROAD_RATES, ZONE_COUNTRIES, abroadPriceFor, abroadZoneFor, cloneAbroadRates, isAbroadRates } from '../../mobile/src/lib/abroadRates'
-import { boxSizeFor as appBoxSizeFor, weightBrackets as appWeightBrackets } from '../../mobile/src/lib/carrierRates'
+import { boxSizeFor as appBoxSizeFor } from '../../mobile/src/lib/carrierRates'
 import { countries as appCountries } from '../../mobile/src/lib/countries'
 import { INTERNATIONAL_BRACKETS, INTL_ZONES, boxSizeFor, intlZoneFor, priceListMatch, rateForWeight, weightBrackets } from './carrierRates'
 import { countries, volumetricWeight } from './shipping'
@@ -135,10 +135,10 @@ describe('countries that can be chosen', () => {
 })
 
 describe('weight classes and their suggested boxes', () => {
-  it('shows the weight classes of both price lists on the parcel step', () => {
+  it('shows the weight classes of both price lists on the parcel step of the website', () => {
+    // The tablet app shows the classes of the shared price list since 1.14.0 (priceList.test.ts).
     expect(weightBrackets('home')).toEqual([1, 2, 5, 10, 15, 20, 35])
-    expect(appWeightBrackets('home')).toEqual([1, 2, 5, 10, 15, 20, 35])
-    expect(appWeightBrackets('service_point')).toEqual([1, 2, 5, 10, 15, 20])
+    expect(weightBrackets('service_point')).toEqual([1, 2, 5, 10, 15, 20])
   })
 
   it('never suggests a box that weighs more by volume than its weight class', () => {

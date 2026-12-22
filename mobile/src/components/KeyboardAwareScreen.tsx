@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Dimensions, Keyboard, ScrollView, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from 'expo-router'
@@ -13,13 +13,15 @@ export const useEnsureVisible = () => useContext(EnsureVisibleContext)
 type Props = ScrollViewProps & {
   footer?: ReactNode
   topEdge?: boolean
+  // For a page that scrolls itself, for example to show an answer that appeared lower down.
+  scrollHandle?: RefObject<ScrollView | null>
   children: ReactNode
 }
 
 const FIELD_MARGIN = 24
 const LABEL_ALLOWANCE = 32
 
-export function KeyboardAwareScreen({ footer, topEdge = true, children, onScroll, ...scrollProps }: Props) {
+export function KeyboardAwareScreen({ footer, topEdge = true, scrollHandle, children, onScroll, ...scrollProps }: Props) {
   const insets = useSafeAreaInsets()
   const rootRef = useRef<View>(null)
   const scrollRef = useRef<ScrollView>(null)
@@ -90,7 +92,10 @@ export function KeyboardAwareScreen({ footer, topEdge = true, children, onScroll
         <EnsureVisibleContext.Provider value={ensureVisible}>
           <View ref={scrollBoxRef} collapsable={false} className="flex-1">
             <ScrollView
-              ref={scrollRef}
+              ref={(node) => {
+                scrollRef.current = node
+                if (scrollHandle) scrollHandle.current = node
+              }}
               className="flex-1"
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"

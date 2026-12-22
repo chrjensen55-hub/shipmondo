@@ -4,19 +4,27 @@ import { Check } from 'lucide-react-native'
 import { useWizard, CARRIERS, deliveryOptionsFor } from '@/lib/wizard-context'
 import { useLocations } from '@/lib/location-context'
 import { CarrierLogo } from '@/components/CarrierLogo'
+import { PriceCheckCard } from '@/components/PriceCheckCard'
 import { WizardScreen } from '@/components/WizardScreen'
 import { useLang } from '@/lib/i18n'
-import { TABLET_MIN_WIDTH } from '@/lib/layout'
+import { ROOMY_MIN_HEIGHT, TABLET_MIN_WIDTH } from '@/lib/layout'
 import { useTapOnce } from '@/lib/useTapOnce'
 
 // Selecting a carrier moves straight on to delivery, so this step has no Continue button. The logos
 // are the main target on the screen and are sized to be easy to find and tap on a counter tablet.
+// Under them, the card with the calculator character opens the price check (price.tsx): country and
+// weight first, then the price of every carrier, and on to the sender step with the choice made.
 export default function CarrierStep() {
   const router = useRouter()
   const { draft, setDraft } = useWizard()
   const { activeLocation } = useLocations()
   const tr = useLang()
-  const tablet = useWindowDimensions().width >= TABLET_MIN_WIDTH
+  const window = useWindowDimensions()
+  const tablet = window.width >= TABLET_MIN_WIDTH
+  // A tablet lying on its side is not high enough for four large carrier boxes and the price card
+  // under them. There the boxes take the lower height they have on a phone, so the card is on
+  // screen without scrolling.
+  const roomy = tablet && window.height >= ROOMY_MIN_HEIGHT
   // The tapped logo is marked and shows a spinner at once; the next page opens a moment later.
   const tap = useTapOnce()
 
@@ -49,7 +57,7 @@ export default function CarrierStep() {
               accessibilityState={{ selected, busy: opening }}
               accessibilityLabel={c.name}
               onPress={() => select(c.name)}
-              className={`min-h-[160px] flex-grow basis-[47%] items-center justify-center rounded-lg border-2 py-8 active:bg-mint sm:min-h-[230px] ${selected ? 'border-ocean' : 'border-line'} ${opening ? 'bg-mint' : 'bg-white'}`}
+              className={`min-h-[160px] flex-grow basis-[47%] items-center justify-center rounded-lg border-2 py-8 active:bg-mint ${roomy ? 'sm:min-h-[230px]' : ''} ${selected ? 'border-ocean' : 'border-line'} ${opening ? 'bg-mint' : 'bg-white'}`}
             >
               {opening ? (
                 <View className="absolute right-3 top-3 h-6 w-6 items-center justify-center">
@@ -60,11 +68,12 @@ export default function CarrierStep() {
                   <Check size={14} color="#ffffff" />
                 </View>
               ) : null}
-              <CarrierLogo name={c.name} size={tablet ? 150 : 108} />
+              <CarrierLogo name={c.name} size={roomy ? 150 : 108} />
             </Pressable>
           )
         })}
       </View>
+      <PriceCheckCard roomy={roomy} opening={tap.busy === 'price'} onOpen={() => tap.run('price', () => router.push('/send/price'))} />
     </WizardScreen>
   )
 }

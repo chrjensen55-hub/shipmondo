@@ -54,6 +54,9 @@ const quoteSchema = z.object({
   // The location's abroad price list for this carrier (app 1.13.0 and later). Without it the
   // default abroad list on the server is used.
   locationAbroadRates: z.array(locationAbroadRateBracket).min(1).nullish().transform((value) => value ?? undefined),
+  // 'shared' asks for the one price list every shop uses (app 1.14.0 and later). Such a request
+  // sends no location lists. Without it the request is priced from the location lists, as before.
+  priceList: z.literal('shared').nullish().transform((value) => value ?? undefined),
   // The location's choice for this carrier (app 1.12.0 and later): own agreement or Shipmondo's.
   ownAgreement: z.boolean().nullish().transform((value) => value ?? undefined),
   sender: address,
@@ -88,6 +91,15 @@ const customsItemsSchema = z
   )
   .min(1)
 
+// The price check (app 1.14.0 and later): a country and a weight, before any address is typed.
+// The shared price list is for parcels sent from Denmark, so the sender's country may be left out.
+const priceCheckSchema = z.object({
+  originCountry: z.string().trim().length(2).nullish().transform((value) => value ?? 'DK'),
+  destinationCountry: z.string().trim().length(2),
+  weight: z.number().positive().max(1000),
+})
+
+export type PriceCheckInput = z.infer<typeof priceCheckSchema>
 export type QuoteInput = z.infer<typeof quoteSchema>
 export type ShipmentInput = z.infer<typeof shipmentSchema>
 export type FieldProblem = { path: string; problem: 'missing' | 'too_short' | 'invalid' }
@@ -137,6 +149,7 @@ function withoutUnusedPriceList(body: unknown): unknown {
   return locationAbroadRates !== undefined && rest.originCountry === rest.destinationCountry ? rest : body
 }
 
+export const parsePriceCheckRequest = (body: unknown) => parseWith(priceCheckSchema, body)
 export const parseQuoteRequest = (body: unknown) => parseWith(quoteSchema, withoutUnusedPriceList(body))
 export const parseShipmentRequest = (body: unknown) => parseWith(shipmentSchema, withoutUnusedPriceList(body))
 export const parseCustomsItems = (items: unknown[]): Parsed<ShipmentItem[]> => parseWith(customsItemsSchema, items, ['items'])
@@ -180,6 +193,8 @@ function sentence({ path, problem }: FieldProblem): string {
     return `Customs line ${Number(second) + 1}: the ${CUSTOMS_FIELD[third] ?? 'details'} ${problem === 'missing' ? 'is missing' : 'is not valid'}.`
   }
   if (first === 'locationRates' || first === 'locationAbroadRates') return "This location's price list has an empty or wrong price. Correct it in Admin → Settings → Location."
+  if (first === 'priceList') return 'This app version asks for a price list the server does not have. Install the latest app version.'
+  if (first === 'weight') return 'No weight is chosen. Choose a weight.'
   if (first === 'carrierName') return 'No carrier is chosen. Go back to the first step.'
   if (first === 'deliveryLocation') return 'No delivery choice is made. Go back to the delivery step.'
   if (first === 'selectedQuoteId') return 'No price is chosen. Go back one step and continue again.'

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { POST as quotes } from '@/app/api/quotes/route'
 import { POST as shipments } from '@/app/api/shipments/route'
+import { POST as priceCheck } from '@/app/api/price-check/route'
 
 // The price and booking routes as the tablet app calls them, with sample prices instead of
 // Shipmondo (SHIPMONDO_MOCK_MODE), so nothing is booked.
@@ -203,5 +204,47 @@ describe('POST /api/shipments', () => {
     const res = await shipments(post('/api/shipments', booking(greenland)))
     expect(res.status).toBe(201)
     expect((await res.json()).data.reference).toMatch(/^PS-\d+$/)
+  })
+})
+
+describe('POST /api/price-check', () => {
+  it('gives the price of every carrier for a country and a weight', async () => {
+    const res = await priceCheck(post('/api/price-check', { originCountry: 'DK', destinationCountry: 'DK', weight: 1 }))
+    expect(res.status).toBe(200)
+    const { options } = (await res.json()).data
+    expect(options.length).toBe(10)
+    expect(options[0]).toEqual({ carrier: 'DAO', deliveryLocation: 'service_point', price: 82.5, maxWeight: 1 })
+  })
+
+  it('shows the price the customer is then charged', async () => {
+    const res = await priceCheck(post('/api/price-check', { destinationCountry: 'DE', weight: 5 }))
+    const option = (await res.json()).data.options.find((o: { carrier: string; deliveryLocation: string }) => o.carrier === 'GLS' && o.deliveryLocation === 'home')
+    const quoted = await quotes(post('/api/quotes', draft({ destinationCountry: 'DE', destinationPostalCode: '10115', recipient: address({ country: 'DE', postalCode: '10115', city: 'Berlin' }), parcels: [{ id: 'parcel-1', weight: 5, length: 40, width: 30, height: 20 }], priceList: 'shared' })))
+    expect(quoted.status).toBe(200)
+    const [quote] = (await quoted.json()).data
+    expect(option.price).toBe(202.5)
+    expect(quote.customerPrice).toBe(option.price)
+  })
+
+  it('says why when the price list has no price for the weight', async () => {
+    const res = await priceCheck(post('/api/price-check', { destinationCountry: 'US', weight: 25 }))
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toEqual({ options: [], reason: 'no_price', heaviest: 20 })
+  })
+
+  it('names what is missing instead of failing', async () => {
+    const res = await priceCheck(post('/api/price-check', { destinationCountry: 'DE' }))
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error.fields).toEqual([{ path: 'weight', problem: 'missing' }])
+    expect(body.error.message).toBe('No weight is chosen. Choose a weight.')
+  })
+
+  it('says that Shipmondo is not set up instead of showing prices nobody can book', async () => {
+    vi.stubEnv('SHIPMONDO_API_USERNAME', '')
+    vi.stubEnv('SHIPMONDO_API_KEY', '')
+    const res = await priceCheck(post('/api/price-check', { destinationCountry: 'DE', weight: 5 }))
+    expect(res.status).toBe(503)
+    expect((await res.json()).error.code).toBe('SHIPMONDO_NOT_CONFIGURED')
   })
 })
